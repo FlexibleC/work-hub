@@ -7,8 +7,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,7 +84,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.workhub.android.data.LocalRepository
 import com.workhub.android.model.DailyLog
 import com.workhub.android.model.OAuthConfig
@@ -134,7 +141,7 @@ private fun projectStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WorkHubApp(
     repository: LocalRepository,
@@ -157,19 +164,16 @@ fun WorkHubApp(
     var driveStatus by remember { mutableStateOf(driveSyncManager.getCurrentStatus()) }
     var logDates by remember { mutableStateOf(repository.listDailyLogDates()) }
 
-    // Search & Filters on Tasks tab
     var searchQuery by remember { mutableStateOf("") }
-    var taskStatusFilter by remember { mutableStateOf("all") } // all | today | overdue | blocked | done
+    var taskStatusFilter by remember { mutableStateOf("all") }
     var selectedProjectFilter by remember { mutableStateOf("all") }
 
-    // Dialogs
     var editingTask by remember { mutableStateOf<TaskItem?>(null) }
     var isCreatingTask by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<Project?>(null) }
     var isCreatingProject by remember { mutableStateOf(false) }
     var rescheduleTarget by remember { mutableStateOf<TaskItem?>(null) }
 
-    // Daily log state
     var activeLogDate by remember { mutableStateOf(today) }
     var logDraft by remember {
         mutableStateOf(
@@ -181,7 +185,6 @@ fun WorkHubApp(
         )
     }
 
-    // OAuth form state
     val initialOAuth = remember { repository.readOAuthConfig() }
     var clientIdInput by remember { mutableStateOf(initialOAuth?.clientId.orEmpty()) }
     var clientSecretInput by remember { mutableStateOf(initialOAuth?.clientSecret.orEmpty()) }
@@ -268,7 +271,9 @@ fun WorkHubApp(
                                 "journal" -> "Chốt ngày & Nhật ký"
                                 else -> "Thiết lập & Đồng bộ"
                             },
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     actions = {
@@ -323,31 +328,31 @@ fun WorkHubApp(
                         selected = activeTab == "dashboard",
                         onClick = { activeTab = "dashboard" },
                         icon = { Icon(Icons.Default.BarChart, null) },
-                        label = { Text("Thống kê") }
+                        label = { NavLabel("Thống kê") }
                     )
                     NavigationBarItem(
                         selected = activeTab == "tasks",
                         onClick = { activeTab = "tasks" },
                         icon = { Icon(Icons.Default.CheckCircle, null) },
-                        label = { Text("Công việc") }
+                        label = { NavLabel("Việc") }
                     )
                     NavigationBarItem(
                         selected = activeTab == "projects",
                         onClick = { activeTab = "projects" },
                         icon = { Icon(Icons.Default.Folder, null) },
-                        label = { Text("Dự án") }
+                        label = { NavLabel("Dự án") }
                     )
                     NavigationBarItem(
                         selected = activeTab == "journal",
                         onClick = { activeTab = "journal" },
                         icon = { Icon(Icons.Default.Book, null) },
-                        label = { Text("Nhật ký") }
+                        label = { NavLabel("Nhật ký") }
                     )
                     NavigationBarItem(
                         selected = activeTab == "settings",
                         onClick = { activeTab = "settings" },
                         icon = { Icon(Icons.Default.Settings, null) },
-                        label = { Text("Thiết lập") }
+                        label = { NavLabel("Thiết lập") }
                     )
                 }
             }
@@ -395,7 +400,7 @@ fun WorkHubApp(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Tìm kiếm công việc, ghi chú...") },
+                            placeholder = { Text("Tìm kiếm công việc, ghi chú...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Default.Search, null) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -417,7 +422,7 @@ fun WorkHubApp(
                                 FilterChip(
                                     selected = taskStatusFilter == key,
                                     onClick = { taskStatusFilter = key },
-                                    label = { Text(label) }
+                                    label = { Text(label, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -429,7 +434,7 @@ fun WorkHubApp(
                             FilterChip(
                                 selected = selectedProjectFilter == "all",
                                 onClick = { selectedProjectFilter = "all" },
-                                label = { Text("Mọi dự án") }
+                                label = { Text("Mọi dự án", maxLines = 1, softWrap = false) }
                             )
                             activeProjects.forEach { proj ->
                                 FilterChip(
@@ -443,7 +448,7 @@ fun WorkHubApp(
                                                 .background(parseHexColor(proj.color))
                                         )
                                     },
-                                    label = { Text(proj.name) }
+                                    label = { Text(proj.name, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -468,10 +473,9 @@ fun WorkHubApp(
                                 }
                             }
                             items(filteredTasks, key = { it.id }) { task ->
-                                val proj = projectById[task.projectId]
                                 EnhancedTaskCard(
                                     task = task,
-                                    project = proj,
+                                    project = projectById[task.projectId],
                                     today = today,
                                     onToggleDone = { checked ->
                                         updateTask(task.id) {
@@ -515,51 +519,41 @@ fun WorkHubApp(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(
                                                 Modifier
-                                                    .size(14.dp)
+                                                    .size(12.dp)
                                                     .clip(CircleShape)
                                                     .background(accent)
                                             )
                                             Spacer(Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(proj.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    SmallBadge(
-                                                        if (proj.category == "personal") "Cá nhân" else "Dự án",
-                                                        accent
-                                                    )
-                                                    SmallBadge(projectStatusLabel(proj.status), BrandSlate)
-                                                }
-                                            }
-                                            IconButton(onClick = { editingProject = proj }) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Sửa dự án")
-                                            }
-                                            if (proj.id != "personal") {
-                                                IconButton(onClick = {
-                                                    saveWorkspace(
-                                                        workspace.copy(
-                                                            projects = workspace.projects.map {
-                                                                if (it.id == proj.id) it.copy(deleted = true, updatedAt = SyncEngine.nowIsoInstant()) else it
-                                                            }
-                                                        )
-                                                    )
-                                                }) {
-                                                    Icon(Icons.Default.Delete, contentDescription = "Xóa dự án", tint = BrandRed)
-                                                }
-                                            }
+                                            Text(
+                                                proj.name,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            SmallBadge(if (proj.category == "personal") "Cá nhân" else "Dự án", accent)
+                                            SmallBadge(projectStatusLabel(proj.status), BrandSlate)
+                                            SmallBadge("$done/${projTasks.size} việc • $avgPct%", BrandBlue)
                                         }
                                         if (proj.description.isNotBlank()) {
-                                            Spacer(Modifier.height(6.dp))
                                             Text(
                                                 proj.description,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Spacer(Modifier.height(10.dp))
                                         LinearProgressIndicator(
                                             progress = { avgPct / 100f },
                                             color = accent,
@@ -569,23 +563,46 @@ fun WorkHubApp(
                                                 .height(8.dp)
                                                 .clip(RoundedCornerShape(999.dp))
                                         )
-                                        Spacer(Modifier.height(8.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.End,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                "$done/${projTasks.size} việc xong • Trung bình $avgPct%",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            TextButton(onClick = {
-                                                selectedProjectFilter = proj.id
-                                                taskStatusFilter = "all"
-                                                activeTab = "tasks"
-                                            }) {
-                                                Text("Xem công việc →")
+                                            TextButton(
+                                                onClick = { editingProject = proj },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Sửa", maxLines = 1, softWrap = false)
+                                            }
+                                            if (proj.id != "personal") {
+                                                TextButton(
+                                                    onClick = {
+                                                        saveWorkspace(
+                                                            workspace.copy(
+                                                                projects = workspace.projects.map {
+                                                                    if (it.id == proj.id) it.copy(deleted = true, updatedAt = SyncEngine.nowIsoInstant()) else it
+                                                                }
+                                                            )
+                                                        )
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, null, tint = BrandRed, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Xóa", color = BrandRed, maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    selectedProjectFilter = proj.id
+                                                    taskStatusFilter = "all"
+                                                    activeTab = "tasks"
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Xem việc →", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -608,13 +625,12 @@ fun WorkHubApp(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("1. Chốt việc hôm nay (${pendingReviewTasks.size} chưa xong)", fontWeight = FontWeight.Bold)
-                                            TextButton(onClick = {
+                                        Text(
+                                            "1. Chốt việc hôm nay (${pendingReviewTasks.size} chưa xong)",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
                                                 val doneToday = activeTasks.filter { it.status == "done" && it.updatedAt.startsWith(today) }
                                                 val inProg = activeTasks.filter { it.status == "in_progress" || it.status == "blocked" }
                                                 val tomorrow = SyncEngine.addDays(today, 1)
@@ -629,9 +645,10 @@ fun WorkHubApp(
                                                     planSection = tmrTasks.joinToString("\n") { "- [ ] ${it.title}" }.ifBlank { "- " }
                                                 )
                                                 scope.launch { snackbarHostState.showSnackbar("Đã tổng hợp tự động vào mẫu nhật ký!") }
-                                            }) {
-                                                Text("Tổng hợp tự động")
-                                            }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Tổng hợp tự động từ việc hôm nay", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         if (pendingReviewTasks.isEmpty()) {
                                             Text("Tuyệt vời! Bạn đã xử lý xong toàn bộ việc hôm nay.", color = BrandEmerald)
@@ -666,7 +683,7 @@ fun WorkHubApp(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text("2. Nhật ký công việc Markdown ($activeLogDate.md)", fontWeight = FontWeight.Bold)
+                                        Text("2. Nhật ký công việc ($activeLogDate.md)", fontWeight = FontWeight.Bold)
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -675,7 +692,7 @@ fun WorkHubApp(
                                                 FilterChip(
                                                     selected = activeLogDate == d,
                                                     onClick = { activeLogDate = d },
-                                                    label = { Text(d) }
+                                                    label = { Text(d, maxLines = 1, softWrap = false) }
                                                 )
                                             }
                                         }
@@ -714,7 +731,7 @@ fun WorkHubApp(
                                             },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Lưu nhật ký ($activeLogDate.md)")
+                                            Text("Lưu nhật ký ($activeLogDate.md)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -732,7 +749,6 @@ fun WorkHubApp(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            // 1. Appearance & Notification Settings
                             item {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -744,10 +760,9 @@ fun WorkHubApp(
                                         Text("Giao diện & Thông báo tức thời", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("Chế độ nền tối (Dark Mode)")
+                                            Text("Chế độ nền tối (Dark Mode)", modifier = Modifier.weight(1f))
                                             Switch(
                                                 checked = isDarkTheme,
                                                 onCheckedChange = { dark ->
@@ -765,10 +780,9 @@ fun WorkHubApp(
                                         HorizontalDivider()
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("Bật nhắc chốt ngày cuối ngày")
+                                            Text("Bật nhắc chốt ngày cuối ngày", modifier = Modifier.weight(1f))
                                             Switch(
                                                 checked = workspace.settings.dailyReviewEnabled,
                                                 onCheckedChange = { enabled ->
@@ -786,35 +800,42 @@ fun WorkHubApp(
                                         OutlinedTextField(
                                             value = reviewTimeInput,
                                             onValueChange = { reviewTimeInput = it },
-                                            label = { Text("Giờ nhắc hàng ngày (HH:mm, ví dụ 17:30)") },
+                                            label = { Text("Giờ nhắc hàng ngày (HH:mm)") },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = {
-                                                val updated = workspace.copy(
-                                                    settings = workspace.settings.copy(
-                                                        dailyReviewTime = reviewTimeInput.trim(),
-                                                        updatedAt = SyncEngine.nowIsoInstant()
+                                            Button(
+                                                onClick = {
+                                                    val updated = workspace.copy(
+                                                        settings = workspace.settings.copy(
+                                                            dailyReviewTime = reviewTimeInput.trim(),
+                                                            updatedAt = SyncEngine.nowIsoInstant()
+                                                        )
                                                     )
-                                                )
-                                                saveWorkspace(updated)
-                                                onUpdateReminderSchedule(updated.settings.dailyReviewTime, updated.settings.dailyReviewEnabled)
-                                                scope.launch { snackbarHostState.showSnackbar("Đã lưu giờ nhắc lúc $reviewTimeInput") }
-                                            }) {
-                                                Text("Lưu giờ nhắc")
+                                                    saveWorkspace(updated)
+                                                    onUpdateReminderSchedule(updated.settings.dailyReviewTime, updated.settings.dailyReviewEnabled)
+                                                    scope.launch { snackbarHostState.showSnackbar("Đã lưu giờ nhắc lúc $reviewTimeInput") }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Lưu giờ nhắc", maxLines = 1, softWrap = false)
                                             }
-                                            OutlinedButton(onClick = onTestNotification) {
+                                            OutlinedButton(
+                                                onClick = onTestNotification,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
                                                 Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Thử thông báo")
+                                                Text("Thử báo", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // 2. Method 1: OAuth 2.0 PKCE Auto Sync (Same Client ID as Windows, NO SHA-1)
                             item {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -823,9 +844,9 @@ fun WorkHubApp(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text("Đồng bộ Google Drive tự động (OAuth 2.0 PKCE)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                        Text("Đồng bộ Google Drive tự động (OAuth 2.0)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "Dùng chung đúng 1 bộ Client ID & Client Secret (loại Desktop app) với máy tính Windows — không cần cấu hình SHA-1.",
+                                            "Dùng chung 1 bộ Client ID & Client Secret (Desktop app) với máy tính Windows — không cần SHA-1.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -847,7 +868,7 @@ fun WorkHubApp(
                                             OutlinedTextField(
                                                 value = clientIdInput,
                                                 onValueChange = { clientIdInput = it },
-                                                label = { Text("Google OAuth Client ID (Desktop app)") },
+                                                label = { Text("Google OAuth Client ID") },
                                                 singleLine = true,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
@@ -878,23 +899,31 @@ fun WorkHubApp(
                                                 },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text(if (authBusy) "Đang chờ xác nhận trên trình duyệt..." else "Đăng nhập Google qua trình duyệt")
+                                                Text(
+                                                    if (authBusy) "Đang chờ xác nhận trên trình duyệt..." else "Đăng nhập Google qua trình duyệt",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         } else {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = { triggerSync() }, enabled = !driveStatus.syncing, modifier = Modifier.weight(1f)) {
-                                                    Text(if (driveStatus.syncing) "Đang đồng bộ..." else "Đồng bộ Drive ngay")
-                                                }
-                                                OutlinedButton(onClick = { driveStatus = driveSyncManager.signOut() }) {
-                                                    Text("Đăng xuất")
-                                                }
+                                            Button(
+                                                onClick = { triggerSync() },
+                                                enabled = !driveStatus.syncing,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(if (driveStatus.syncing) "Đang đồng bộ..." else "Đồng bộ Drive ngay")
+                                            }
+                                            OutlinedButton(
+                                                onClick = { driveStatus = driveSyncManager.signOut() },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Đăng xuất Google Drive")
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // 3. Method 2: Instant SAF Google Drive File Sync (Zero API Setup!)
                             item {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -903,29 +932,26 @@ fun WorkHubApp(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text("Đồng bộ nhanh qua tệp Google Drive (Không cần API Key)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                        Text("Đồng bộ nhanh qua tệp Google Drive (Không cần API)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "Sử dụng trực tiếp trình chọn tệp hệ thống Android để mở hoặc lưu workspace.json thẳng vào thư mục WorkHub trên Google Drive của bạn.",
+                                            "Mở hoặc lưu trực tiếp workspace.json vào thư mục WorkHub trên Google Drive bằng trình chọn tệp Android.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = onExportWorkspaceToDrivePicker, modifier = Modifier.weight(1f)) {
-                                                Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Lưu lên Drive")
-                                            }
-                                            OutlinedButton(onClick = onImportWorkspaceFromDrivePicker, modifier = Modifier.weight(1f)) {
-                                                Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Mở & Gộp từ Drive")
-                                            }
+                                        OutlinedButton(onClick = onExportWorkspaceToDrivePicker, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Lưu workspace.json lên Google Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(onClick = onImportWorkspaceFromDrivePicker, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Mở & Gộp workspace.json từ Google Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
                             }
 
-                            // 4. Data Governance
                             item {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -954,7 +980,7 @@ fun WorkHubApp(
                                             },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Dọn các công việc đã hoàn thành")
+                                            Text("Dọn các công việc đã hoàn thành", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -966,7 +992,6 @@ fun WorkHubApp(
             }
         }
 
-        // Full Create / Edit Task Dialog
         if (isCreatingTask || editingTask != null) {
             TaskEditorDialog(
                 initialTask = editingTask,
@@ -988,7 +1013,6 @@ fun WorkHubApp(
             )
         }
 
-        // Full Create / Edit Project Dialog
         if (isCreatingProject || editingProject != null) {
             ProjectEditorDialog(
                 initialProject = editingProject,
@@ -1012,7 +1036,6 @@ fun WorkHubApp(
             )
         }
 
-        // Reschedule Dialog
         rescheduleTarget?.let { target ->
             var newDate by remember(target.id) { mutableStateOf(SyncEngine.addDays(today, 1)) }
             var reason by remember(target.id) { mutableStateOf("") }
@@ -1020,12 +1043,24 @@ fun WorkHubApp(
                 onDismissRequest = { rescheduleTarget = null },
                 title = { Text("Lên lịch lại công việc") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(target.title, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { newDate = SyncEngine.addDays(today, 1) }) { Text("Ngày mai") }
-                            OutlinedButton(onClick = { newDate = SyncEngine.addDays(today, 3) }) { Text("+3 ngày") }
-                            OutlinedButton(onClick = { newDate = SyncEngine.addDays(today, 7) }) { Text("+1 tuần") }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(target.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { newDate = SyncEngine.addDays(today, 1) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) { Text("Ngày mai", maxLines = 1, softWrap = false) }
+                            OutlinedButton(
+                                onClick = { newDate = SyncEngine.addDays(today, 3) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) { Text("+3 ngày", maxLines = 1, softWrap = false) }
+                            OutlinedButton(
+                                onClick = { newDate = SyncEngine.addDays(today, 7) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) { Text("+1 tuần", maxLines = 1, softWrap = false) }
                         }
                         OutlinedTextField(
                             value = newDate,
@@ -1068,6 +1103,17 @@ fun WorkHubApp(
 }
 
 @Composable
+private fun NavLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
 private fun SmallBadge(text: String, color: Color) {
     Surface(
         color = color.copy(alpha = 0.14f),
@@ -1078,11 +1124,15 @@ private fun SmallBadge(text: String, color: Color) {
             color = color,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EnhancedTaskCard(
     task: TaskItem,
@@ -1105,80 +1155,123 @@ private fun EnhancedTaskCard(
             .fillMaxWidth()
             .clickable { onEdit() }
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(
                 modifier = Modifier
                     .width(5.dp)
-                    .height(110.dp)
+                    .fillMaxHeight()
                     .background(if (isOverdue) BrandRed else projColor)
             )
-            Column(modifier = Modifier.padding(12.dp).weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Row 1: Full width for Checkbox + Title
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = task.status == "done", onCheckedChange = onToggleDone)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = task.title,
-                            fontWeight = FontWeight.SemiBold,
-                            textDecoration = if (task.status == "done") TextDecoration.LineThrough else null
+                    Text(
+                        text = task.title,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyLarge,
+                        textDecoration = if (task.status == "done") TextDecoration.LineThrough else null,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Row 2: Wrapping FlowRow of badges (never squished!)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 8.dp)
+                ) {
+                    SmallBadge(project?.name ?: "Cá nhân", projColor)
+                    SmallBadge(priorityLabel(task.priority), priorityColor(task.priority))
+                    SmallBadge(statusLabel(task.status), statusColor(task.status))
+                    if (task.subtasks.isNotEmpty()) {
+                        SmallBadge(
+                            "Checklist ${task.subtasks.count { it.done }}/${task.subtasks.size}",
+                            BrandPurple
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallBadge(project?.name ?: "Cá nhân", projColor)
-                            SmallBadge(priorityLabel(task.priority), priorityColor(task.priority))
-                            SmallBadge(statusLabel(task.status), statusColor(task.status))
-                        }
                     }
-                    IconButton(onClick = onReschedule) {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = "Dời lịch", tint = BrandAmber)
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "Xóa", tint = BrandRed)
+                    if (task.rescheduleHistory.isNotEmpty()) {
+                        SmallBadge("Dời ${task.rescheduleHistory.size}x", BrandAmber)
                     }
                 }
+
                 if (task.notes.isNotBlank()) {
                     Text(
                         task.notes,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp)
                     )
                 }
+
+                Text(
+                    text = "Lịch: ${task.scheduledDate ?: "Chưa xếp"}" +
+                        (if (task.dueDate != null) " • Hạn: ${task.dueDate}" else "") +
+                        (if (isOverdue) " (Quá lịch)" else ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isOverdue) BrandRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+
+                // Progress slider
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(start = 12.dp, top = 6.dp)
+                    modifier = Modifier.padding(start = 8.dp)
                 ) {
                     Text(
-                        "Lịch: ${task.scheduledDate ?: "Chưa xếp"}" + if (isOverdue) " (Quá lịch)" else "",
+                        "Tiến độ ${task.progress}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isOverdue) BrandRed else MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    if (task.subtasks.isNotEmpty()) {
-                        Text(
-                            "Checklist: ${task.subtasks.count { it.done }}/${task.subtasks.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BrandBlue
-                        )
-                    }
-                    if (task.rescheduleHistory.isNotEmpty()) {
-                        Text(
-                            "Dời ${task.rescheduleHistory.size}x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BrandAmber
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 12.dp, end = 6.dp)
-                ) {
-                    Text("${task.progress}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Slider(
                         value = task.progress.toFloat(),
                         onValueChange = { onProgressChange((it / 10f).roundToInt() * 10) },
                         valueRange = 0f..100f,
                         modifier = Modifier.weight(1f).padding(start = 8.dp)
                     )
+                }
+
+                // Clean bottom action row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onEdit,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Edit, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sửa", maxLines = 1, softWrap = false)
+                    }
+                    TextButton(
+                        onClick = onReschedule,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.CalendarMonth, null, tint = BrandAmber, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Dời lịch", color = BrandAmber, maxLines = 1, softWrap = false)
+                    }
+                    TextButton(
+                        onClick = onDelete,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, null, tint = BrandRed, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Xóa", color = BrandRed, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -1223,7 +1316,7 @@ private fun TaskEditorDialog(
                         FilterChip(
                             selected = projectId == p.id,
                             onClick = { projectId = p.id },
-                            label = { Text(p.name) }
+                            label = { Text(p.name, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -1233,7 +1326,7 @@ private fun TaskEditorDialog(
                         FilterChip(
                             selected = priority == pr,
                             onClick = { priority = pr },
-                            label = { Text(priorityLabel(pr)) }
+                            label = { Text(priorityLabel(pr), maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -1243,26 +1336,24 @@ private fun TaskEditorDialog(
                         FilterChip(
                             selected = status == st,
                             onClick = { status = st },
-                            label = { Text(statusLabel(st)) }
+                            label = { Text(statusLabel(st), maxLines = 1, softWrap = false) }
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = scheduledDate,
-                        onValueChange = { scheduledDate = it },
-                        label = { Text("Ngày làm") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = dueDate,
-                        onValueChange = { dueDate = it },
-                        label = { Text("Hạn chót") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                OutlinedTextField(
+                    value = scheduledDate,
+                    onValueChange = { scheduledDate = it },
+                    label = { Text("Ngày dự kiến làm (YYYY-MM-DD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dueDate,
+                    onValueChange = { dueDate = it },
+                    label = { Text("Hạn chót (tùy chọn)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -1290,16 +1381,19 @@ private fun TaskEditorDialog(
                     OutlinedTextField(
                         value = newSubtaskTitle,
                         onValueChange = { newSubtaskTitle = it },
-                        placeholder = { Text("Thêm mục checklist...") },
+                        placeholder = { Text("Thêm mục checklist...", maxLines = 1) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(onClick = {
-                        if (newSubtaskTitle.isNotBlank()) {
-                            subtasks = subtasks + SubtaskItem("sub-${System.currentTimeMillis()}", newSubtaskTitle.trim(), false)
-                            newSubtaskTitle = ""
-                        }
-                    }) { Text("+") }
+                    OutlinedButton(
+                        onClick = {
+                            if (newSubtaskTitle.isNotBlank()) {
+                                subtasks = subtasks + SubtaskItem("sub-${System.currentTimeMillis()}", newSubtaskTitle.trim(), false)
+                                newSubtaskTitle = ""
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) { Text("+") }
                 }
                 if (initialTask != null && initialTask.rescheduleHistory.isNotEmpty()) {
                     HorizontalDivider()
@@ -1346,6 +1440,7 @@ private fun TaskEditorDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProjectEditorDialog(
     initialProject: Project?,
@@ -1362,7 +1457,10 @@ private fun ProjectEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialProject == null) "Tạo dự án mới" else "Sửa dự án") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1377,22 +1475,28 @@ private fun ProjectEditorDialog(
                 )
                 Text("Phân loại", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = category == "project", onClick = { category = "project" }, label = { Text("Dự án") })
-                    FilterChip(selected = category == "personal", onClick = { category = "personal" }, label = { Text("Cá nhân") })
+                    FilterChip(selected = category == "project", onClick = { category = "project" }, label = { Text("Dự án", maxLines = 1, softWrap = false) })
+                    FilterChip(selected = category == "personal", onClick = { category = "personal" }, label = { Text("Cá nhân", maxLines = 1, softWrap = false) })
                 }
                 Text("Trạng thái dự án", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf("active", "on_hold", "completed", "archived").forEach { st ->
-                        FilterChip(selected = status == st, onClick = { status = st }, label = { Text(projectStatusLabel(st)) })
+                        FilterChip(selected = status == st, onClick = { status = st }, label = { Text(projectStatusLabel(st), maxLines = 1, softWrap = false) })
                     }
                 }
                 Text("Màu nhận diện", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     PROJECT_COLOR_PALETTE.forEach { hex ->
                         val c = parseHexColor(hex)
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(c)
                                 .then(

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.workhub.android.model.Project
 import com.workhub.android.model.TaskItem
@@ -67,10 +69,10 @@ fun AnalyticsDashboardScreen(
         .take(3)
 
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Greeting & Quick Actions Hero Card
+        // Hero Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -84,22 +86,31 @@ fun AnalyticsDashboardScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        "Ngày $today • ${projects.size} dự án/nhóm việc • $dailyLogCount ngày nhật ký",
+                        "Ngày $today • ${projects.size} dự án • $dailyLogCount nhật ký",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onAddTask, modifier = Modifier.weight(1f)) {
+                        Button(
+                            onClick = onAddTask,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(Icons.Default.AddTask, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Thêm việc")
+                            Text("Thêm việc", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(onClick = onOpenDailyReview, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onOpenDailyReview,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(Icons.Default.EditNote, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Chốt ngày")
+                            Text("Chốt ngày", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -164,7 +175,7 @@ fun AnalyticsDashboardScreen(
                     Spacer(Modifier.height(14.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         StatusDonutChart(
@@ -209,23 +220,29 @@ fun AnalyticsDashboardScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(projColor)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(proj.name, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(projColor)
+                                    )
+                                    Text(
+                                        proj.name,
+                                        fontWeight = FontWeight.Medium,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     Text(
                                         "$avgProgress% (${projTasks.count { it.status == "done" }}/${projTasks.size})",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 LinearProgressIndicator(
@@ -255,7 +272,7 @@ fun AnalyticsDashboardScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Cảnh báo điểm nghẽn (Dời lịch nhiều lần)",
+                            "Cảnh báo điểm nghẽn (Dời lịch nhiều)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = BrandAmber
@@ -263,14 +280,23 @@ fun AnalyticsDashboardScreen(
                         mostRescheduled.forEach { t ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(t.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                 Text(
-                                    "Dời ${t.rescheduleHistory.size} lần",
+                                    t.title,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "Dời ${t.rescheduleHistory.size}x",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = BrandRed,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -283,7 +309,7 @@ fun AnalyticsDashboardScreen(
             OutlinedButton(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.CloudSync, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Đồng bộ dữ liệu Google Drive ngay")
+                Text("Đồng bộ dữ liệu Google Drive ngay", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -305,14 +331,37 @@ private fun KpiCard(
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(icon, null, tint = accent, modifier = Modifier.size(17.dp))
             }
             Spacer(Modifier.height(6.dp))
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = accent)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -332,9 +381,9 @@ private fun StatusDonutChart(
         blocked / total to BrandRed,
         todo / total to BrandSlate
     )
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(120.dp)) {
-        Canvas(modifier = Modifier.size(110.dp)) {
-            val stroke = Stroke(width = 22f, cap = StrokeCap.Butt)
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(112.dp)) {
+        Canvas(modifier = Modifier.size(102.dp)) {
+            val stroke = Stroke(width = 20f, cap = StrokeCap.Butt)
             var startAngle = -90f
             segments.forEach { (fraction, color) ->
                 if (fraction > 0f) {
@@ -351,8 +400,8 @@ private fun StatusDonutChart(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$completionPct%", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            Text("xong", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$completionPct%", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text("xong", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }
@@ -362,7 +411,19 @@ private fun LegendRow(label: String, count: Int, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(8.dp))
-        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        Text("$count", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            "$count",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
