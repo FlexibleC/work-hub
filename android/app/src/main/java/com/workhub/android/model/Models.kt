@@ -3,11 +3,18 @@ package com.workhub.android.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class SubtaskItem(
+    val id: String,
+    val title: String,
+    val done: Boolean = false
+)
+
+@Serializable
 data class Project(
     val id: String,
     val name: String,
     val description: String = "",
-    val color: String = "#3B82F6",
+    val color: String = "#2563EB",
     val category: String = "project", // "project" | "personal"
     val status: String = "active",    // "active" | "on_hold" | "completed" | "archived"
     val updatedAt: String,
@@ -33,6 +40,7 @@ data class TaskItem(
     val progress: Int = 0,
     val scheduledDate: String? = null,
     val dueDate: String? = null,
+    val subtasks: List<SubtaskItem> = emptyList(),
     val rescheduleHistory: List<RescheduleEntry> = emptyList(),
     val createdAt: String,
     val updatedAt: String,
@@ -44,6 +52,7 @@ data class WorkspaceSettings(
     val dailyReviewEnabled: Boolean = true,
     val dailyReviewTime: String = "17:30",
     val autoSyncIntervalMinutes: Int = 5,
+    val theme: String = "light", // "light" | "dark"
     val updatedAt: String
 )
 
@@ -54,6 +63,20 @@ data class WorkspaceData(
     val projects: List<Project> = emptyList(),
     val tasks: List<TaskItem> = emptyList(),
     val settings: WorkspaceSettings
+)
+
+@Serializable
+data class OAuthConfig(
+    val clientId: String,
+    val clientSecret: String
+)
+
+@Serializable
+data class StoredTokens(
+    val accessToken: String,
+    val refreshToken: String? = null,
+    val expiryDateMillis: Long = 0L,
+    val email: String? = null
 )
 
 data class DailyLog(

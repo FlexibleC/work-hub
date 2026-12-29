@@ -2,6 +2,8 @@ package com.workhub.android.data
 
 import android.content.Context
 import com.workhub.android.model.DailyLog
+import com.workhub.android.model.OAuthConfig
+import com.workhub.android.model.StoredTokens
 import com.workhub.android.model.WorkspaceData
 import com.workhub.android.sync.SyncEngine
 import kotlinx.serialization.encodeToString
@@ -9,7 +11,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 class LocalRepository(context: Context) {
-    private val json = Json {
+    val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -18,6 +20,8 @@ class LocalRepository(context: Context) {
     private val rootDir = File(context.filesDir, "workhub-data").apply { mkdirs() }
     private val logsDir = File(rootDir, "daily-logs").apply { mkdirs() }
     private val workspaceFile = File(rootDir, "workspace.json")
+    private val oauthConfigFile = File(rootDir, "oauth-config.json")
+    private val tokensFile = File(rootDir, "oauth-tokens.json")
 
     fun readWorkspace(): WorkspaceData {
         if (!workspaceFile.exists()) {
@@ -37,6 +41,14 @@ class LocalRepository(context: Context) {
     fun writeWorkspace(data: WorkspaceData): WorkspaceData {
         workspaceFile.writeText(json.encodeToString(data), Charsets.UTF_8)
         return data
+    }
+
+    fun exportWorkspaceJson(): String = json.encodeToString(readWorkspace())
+
+    fun importAndMergeWorkspaceJson(rawJson: String): WorkspaceData {
+        val remote = json.decodeFromString<WorkspaceData>(rawJson)
+        val merged = SyncEngine.mergeWorkspaces(readWorkspace(), remote)
+        return writeWorkspace(merged)
     }
 
     fun listDailyLogDates(): List<String> {
@@ -63,5 +75,31 @@ class LocalRepository(context: Context) {
         val file = File(logsDir, "${normalized.date}.md")
         file.writeText(SyncEngine.serializeDailyLogMarkdown(normalized), Charsets.UTF_8)
         return normalized
+    }
+
+    fun readOAuthConfig(): OAuthConfig? {
+        if (!oauthConfigFile.exists()) return null
+        return runCatching {
+            json.decodeFromString<OAuthConfig>(oauthConfigFile.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    fun writeOAuthConfig(config: OAuthConfig) {
+        oauthConfigFile.writeText(json.encodeToString(config), Charsets.UTF_8)
+    }
+
+    fun readTokens(): StoredTokens? {
+        if (!tokensFile.exists()) return null
+        return runCatching {
+            json.decodeFromString<StoredTokens>(tokensFile.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    fun writeTokens(tokens: StoredTokens) {
+        tokensFile.writeText(json.encodeToString(tokens), Charsets.UTF_8)
+    }
+
+    fun clearTokens() {
+        if (tokensFile.exists()) tokensFile.delete()
     }
 }

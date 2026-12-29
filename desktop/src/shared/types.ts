@@ -3,6 +3,12 @@ export type ProjectStatus = 'active' | 'on_hold' | 'completed' | 'archived';
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
+export interface SubtaskItem {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -31,6 +37,7 @@ export interface TaskItem {
   progress: number;
   scheduledDate: string | null;
   dueDate: string | null;
+  subtasks?: SubtaskItem[];
   rescheduleHistory: RescheduleEntry[];
   createdAt: string;
   updatedAt: string;
@@ -41,6 +48,7 @@ export interface WorkspaceSettings {
   dailyReviewEnabled: boolean;
   dailyReviewTime: string; // HH:mm (24h)
   autoSyncIntervalMinutes: number;
+  theme?: 'light' | 'dark';
   updatedAt: string;
 }
 
