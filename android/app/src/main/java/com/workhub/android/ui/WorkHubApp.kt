@@ -89,13 +89,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workhub.android.data.LocalRepository
 import com.workhub.android.model.DailyLog
-import com.workhub.android.model.OAuthConfig
 import com.workhub.android.model.Project
 import com.workhub.android.model.RescheduleEntry
 import com.workhub.android.model.SubtaskItem
 import com.workhub.android.model.TaskItem
 import com.workhub.android.model.WorkspaceData
-import com.workhub.android.sync.GoogleDriveSyncManager
+import com.workhub.android.sync.FirebaseCloudSyncManager
 import com.workhub.android.sync.SyncEngine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -145,7 +144,7 @@ private fun projectStatusLabel(status: String): String = when (status) {
 @Composable
 fun WorkHubApp(
     repository: LocalRepository,
-    driveSyncManager: GoogleDriveSyncManager,
+    cloudSyncManager: FirebaseCloudSyncManager,
     requestedTab: String,
     workspaceReloadTick: Int,
     externalSyncMessage: String?,
@@ -161,7 +160,7 @@ fun WorkHubApp(
 
     var activeTab by remember { mutableStateOf(requestedTab) }
     var workspace by remember { mutableStateOf(repository.readWorkspace()) }
-    var driveStatus by remember { mutableStateOf(driveSyncManager.getCurrentStatus()) }
+    var driveStatus by remember { mutableStateOf(cloudSyncManager.getStatus()) }
     var logDates by remember { mutableStateOf(repository.listDailyLogDates()) }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -185,9 +184,6 @@ fun WorkHubApp(
         )
     }
 
-    val initialOAuth = remember { repository.readOAuthConfig() }
-    var clientIdInput by remember { mutableStateOf(initialOAuth?.clientId.orEmpty()) }
-    var clientSecretInput by remember { mutableStateOf(initialOAuth?.clientSecret.orEmpty()) }
     var authBusy by remember { mutableStateOf(false) }
 
     val isDarkTheme = workspace.settings.theme == "dark"
@@ -216,9 +212,30 @@ fun WorkHubApp(
         )
     }
 
+    fun triggerSync(silent: Boolean = false) {
+        if (!driveStatus.connected && silent) return
+        scope.launch {
+            driveStatus = driveStatus.copy(syncing = true, error = null)
+            val (merged, status) = cloudSyncManager.syncNow()
+            workspace = merged
+            driveStatus = status
+            logDates = repository.listDailyLogDates()
+            onUpdateReminderSchedule(merged.settings.dailyReviewTime, merged.settings.dailyReviewEnabled)
+            logDraft = repository.readDailyLog(activeLogDate) ?: logDraft
+            if (!silent || status.error != null) {
+                snackbarHostState.showSnackbar(
+                    status.error?.let { "Lỗi đồng bộ: $it" } ?: "Đã đồng bộ hai chiều với Google Cloud Firestore!"
+                )
+            }
+        }
+    }
+
     fun saveWorkspace(next: WorkspaceData) {
         val stamped = next.copy(updatedAt = SyncEngine.nowIsoInstant())
         workspace = repository.writeWorkspace(stamped)
+        if (driveStatus.connected) {
+            triggerSync(silent = true)
+        }
     }
 
     fun updateTask(id: String, transform: (TaskItem) -> TaskItem) {
@@ -228,21 +245,6 @@ fun WorkHubApp(
                 tasks = workspace.tasks.map { if (it.id == id) transform(it).copy(updatedAt = now) else it }
             )
         )
-    }
-
-    fun triggerSync() {
-        scope.launch {
-            driveStatus = driveStatus.copy(syncing = true, error = null)
-            val (merged, status) = driveSyncManager.syncNow()
-            workspace = merged
-            driveStatus = status
-            logDates = repository.listDailyLogDates()
-            onUpdateReminderSchedule(merged.settings.dailyReviewTime, merged.settings.dailyReviewEnabled)
-            logDraft = repository.readDailyLog(activeLogDate) ?: logDraft
-            snackbarHostState.showSnackbar(
-                status.error?.let { "Lỗi đồng bộ: $it" } ?: "Đã đồng bộ hai chiều với Google Drive (WorkHub/)!"
-            )
-        }
     }
 
     val activeProjects = workspace.projects.filter { !it.deleted }
@@ -844,9 +846,9 @@ fun WorkHubApp(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text("Đồng bộ Google Drive tự động (OAuth 2.0)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                        Text("Đồng bộ Google Cloud (Miễn phí • 1 chạm)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "Dùng chung 1 bộ Client ID & Client Secret (Desktop app) với máy tính Windows — không cần SHA-1.",
+                                            "Đồng bộ trực tiếp với Cloud Firestore (${FirebaseCloudSyncManager.DATABASE_ID}) — đăng nhập 1 chạm không cần cấu hình Client ID hay SHA-1.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -865,29 +867,12 @@ fun WorkHubApp(
                                         }
 
                                         if (!driveStatus.connected) {
-                                            OutlinedTextField(
-                                                value = clientIdInput,
-                                                onValueChange = { clientIdInput = it },
-                                                label = { Text("Google OAuth Client ID") },
-                                                singleLine = true,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            OutlinedTextField(
-                                                value = clientSecretInput,
-                                                onValueChange = { clientSecretInput = it },
-                                                label = { Text("Google OAuth Client Secret") },
-                                                visualTransformation = PasswordVisualTransformation(),
-                                                singleLine = true,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
                                             Button(
                                                 enabled = !authBusy,
                                                 onClick = {
                                                     scope.launch {
                                                         authBusy = true
-                                                        val status = driveSyncManager.signInWithBrowser(
-                                                            OAuthConfig(clientIdInput.trim(), clientSecretInput.trim())
-                                                        )
+                                                        val status = cloudSyncManager.signInWithGoogle()
                                                         driveStatus = status
                                                         authBusy = false
                                                         if (status.connected) {
@@ -900,7 +885,7 @@ fun WorkHubApp(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    if (authBusy) "Đang chờ xác nhận trên trình duyệt..." else "Đăng nhập Google qua trình duyệt",
+                                                    if (authBusy) "Đang chờ xác nhận trên trình duyệt..." else "Đăng nhập Google (Google Cloud)",
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -911,13 +896,13 @@ fun WorkHubApp(
                                                 enabled = !driveStatus.syncing,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text(if (driveStatus.syncing) "Đang đồng bộ..." else "Đồng bộ Drive ngay")
+                                                Text(if (driveStatus.syncing) "Đang đồng bộ..." else "Đồng bộ Google Cloud ngay")
                                             }
                                             OutlinedButton(
-                                                onClick = { driveStatus = driveSyncManager.signOut() },
+                                                onClick = { driveStatus = cloudSyncManager.signOut() },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text("Đăng xuất Google Drive")
+                                                Text("Đăng xuất Google Cloud")
                                             }
                                         }
                                     }

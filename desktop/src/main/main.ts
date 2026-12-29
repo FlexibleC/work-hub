@@ -1,8 +1,8 @@
 import path from 'path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
-import { DailyLog, OAuthConfig, WorkspaceData } from '../shared/types';
+import { DailyLog, WorkspaceData } from '../shared/types';
 import { LocalStorage } from './storage';
-import { GoogleDriveSync } from './driveSync';
+import { FirebaseCloudSync } from './cloudSync';
 import { DailyReminderScheduler } from './scheduler';
 
 let mainWindow: BrowserWindow | null = null;
@@ -11,10 +11,9 @@ let isQuitting = false;
 let syncTimer: NodeJS.Timeout | null = null;
 
 let storage: LocalStorage;
-let driveSync: GoogleDriveSync;
+let cloudSync: FirebaseCloudSync;
 let scheduler: DailyReminderScheduler;
 
-// Necessary on Windows 10/11 so native Toast notifications display "WorkHub"
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.workhub.desktop');
 }
@@ -33,7 +32,6 @@ function showWindowAndNavigate(tab?: string): void {
 }
 
 function createTray(): void {
-  // Simple 16x16 blue square PNG icon embedded as data URL so tray always works without external asset issues
   const iconDataUrl =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAKklEQVR4nGP8//8/AyWYgWQNDGNgYGBgYGLi//+fAQ0MjYHR5hO0bGgAAH5iBgM8P8oPAAAAAElFTkSuQmCC';
   const icon = nativeImage.createFromDataURL(iconDataUrl);
@@ -44,9 +42,9 @@ function createTray(): void {
     { label: 'Mở WorkHub', click: () => showWindowAndNavigate() },
     { label: 'Chốt ngày & Ghi nhật ký', click: () => showWindowAndNavigate('review') },
     {
-      label: 'Đồng bộ Google Drive ngay',
+      label: 'Đồng bộ Google Cloud ngay',
       click: async () => {
-        const res = await driveSync.syncNow();
+        const res = await cloudSync.syncNow();
         mainWindow?.webContents.send('workhub:synced', res);
       },
     },
@@ -84,7 +82,6 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
-  // Minimize to Windows System Tray on close so daily notifications keep running
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -96,12 +93,19 @@ function createWindow(): void {
 function setupAutoSync(): void {
   if (syncTimer) clearInterval(syncTimer);
   const ws = storage.readWorkspace();
-  const minutes = Math.max(1, ws.settings.autoSyncIntervalMinutes || 5);
+  const minutes = Math.max(1, ws.settings.autoSyncIntervalMinutes || 2);
   syncTimer = setInterval(async () => {
-    if (!driveSync.getStatus().connected) return;
-    const res = await driveSync.syncNow();
+    if (!cloudSync.getStatus().connected) return;
+    const res = await cloudSync.syncNow();
     mainWindow?.webContents.send('workhub:synced', res);
   }, minutes * 60_000);
+}
+
+function triggerBackgroundSync(): void {
+  if (!cloudSync.getStatus().connected) return;
+  cloudSync.syncNow().then((res) => {
+    mainWindow?.webContents.send('workhub:synced', res);
+  });
 }
 
 function registerIpc(): void {
@@ -115,6 +119,7 @@ function registerIpc(): void {
     };
     storage.writeWorkspace(updated);
     setupAutoSync();
+    triggerBackgroundSync();
     return updated;
   });
 
@@ -123,35 +128,35 @@ function registerIpc(): void {
   ipcMain.handle('logs:get', (_e, date: string) => storage.readDailyLog(date));
 
   ipcMain.handle('logs:save', (_e, log: DailyLog) => {
-    return storage.writeDailyLog({
+    const saved = storage.writeDailyLog({
       ...log,
       updatedAt: new Date().toISOString(),
       device: 'windows-desktop',
     });
+    triggerBackgroundSync();
+    return saved;
   });
 
-  ipcMain.handle('drive:status', () => driveSync.getStatus());
+  ipcMain.handle('drive:status', () => cloudSync.getStatus());
 
-  ipcMain.handle('drive:getOAuthConfig', () => storage.readOAuthConfig());
+  ipcMain.handle('drive:getOAuthConfig', () => null);
 
-  ipcMain.handle('drive:signIn', async (_e, config: OAuthConfig) => {
-    const status = await driveSync.signIn(config);
-    const synced = await driveSync.syncNow();
+  ipcMain.handle('drive:signIn', async () => {
+    const status = await cloudSync.signInWithGoogle();
+    const synced = await cloudSync.syncNow();
     return { ...synced, status: synced.status.connected ? synced.status : status };
   });
 
-  ipcMain.handle('drive:signOut', () => driveSync.signOut());
+  ipcMain.handle('drive:signOut', () => cloudSync.signOut());
 
-  ipcMain.handle('drive:syncNow', async () => driveSync.syncNow());
+  ipcMain.handle('drive:syncNow', async () => cloudSync.syncNow());
 
   ipcMain.handle('notifications:test', () => {
     scheduler.sendDailyReviewNotification();
     return true;
   });
 
-  ipcMain.handle('app:getAutoStart', () => {
-    return app.getLoginItemSettings().openAtLogin;
-  });
+  ipcMain.handle('app:getAutoStart', () => app.getLoginItemSettings().openAtLogin);
 
   ipcMain.handle('app:setAutoStart', (_e, enabled: boolean) => {
     app.setLoginItemSettings({ openAtLogin: enabled });
@@ -161,7 +166,7 @@ function registerIpc(): void {
 
 app.whenReady().then(() => {
   storage = new LocalStorage(app.getPath('userData'));
-  driveSync = new GoogleDriveSync(storage);
+  cloudSync = new FirebaseCloudSync(storage);
   scheduler = new DailyReminderScheduler(storage, () => showWindowAndNavigate('review'));
 
   registerIpc();

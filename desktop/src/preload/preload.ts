@@ -9,7 +9,7 @@ export interface WorkHubApi {
   saveDailyLog: (log: DailyLog) => Promise<DailyLog>;
   getDriveStatus: () => Promise<DriveSyncStatus>;
   getOAuthConfig: () => Promise<OAuthConfig | null>;
-  signInDrive: (config: OAuthConfig) => Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }>;
+  signInDrive: (config?: OAuthConfig) => Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }>;
   signOutDrive: () => Promise<DriveSyncStatus>;
   syncNow: () => Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }>;
   testNotification: () => Promise<boolean>;

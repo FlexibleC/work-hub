@@ -79,6 +79,15 @@ data class StoredTokens(
     val email: String? = null
 )
 
+@Serializable
+data class CloudAuthSession(
+    val uid: String,
+    val email: String? = null,
+    val idToken: String,
+    val refreshToken: String,
+    val expiryDateMillis: Long = 0L
+)
+
 data class DailyLog(
     val date: String,
     val updatedAt: String,

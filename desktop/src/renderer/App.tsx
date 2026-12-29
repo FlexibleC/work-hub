@@ -556,21 +556,14 @@ export function App() {
 
   const handleConnectDrive = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientId.trim() || !clientSecret.trim()) {
-      flash('Vui lòng nhập đầy đủ OAuth Client ID và Client Secret.');
-      return;
-    }
     setAuthBusy(true);
     try {
-      const res = await window.workhub.signInDrive({
-        clientId: clientId.trim(),
-        clientSecret: clientSecret.trim(),
-      });
+      const res = await window.workhub.signInDrive();
       setWorkspace(res.workspace);
       setDriveStatus(res.status);
-      flash('Đã kết nối và đồng bộ Google Drive thành công!');
+      flash('Đã kết nối và đồng bộ Google Cloud Firestore thành công!');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Lỗi kết nối Google Drive.');
+      flash(err instanceof Error ? err.message : 'Lỗi kết nối Google Cloud.');
     } finally {
       setAuthBusy(false);
     }
@@ -1313,7 +1306,7 @@ export function App() {
               <div className="card-header">
                 <h3>
                   <Cloud size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  Kết nối Google Drive tự động (Dùng chung 1 Client ID cho Windows & Android)
+                  Kết nối Google Cloud (Firebase Auth + Firestore • 1 chạm)
                 </h3>
                 {driveStatus.connected && (
                   <button
@@ -1321,7 +1314,7 @@ export function App() {
                     onClick={async () => {
                       const s = await window.workhub.signOutDrive();
                       setDriveStatus(s);
-                      flash('Đã ngắt kết nối Google Drive.');
+                      flash('Đã ngắt kết nối Google Cloud.');
                     }}
                   >
                     Ngắt kết nối
@@ -1331,7 +1324,7 @@ export function App() {
 
               {driveStatus.connected ? (
                 <p style={{ fontSize: 13.5, color: '#10b981' }}>
-                  Đang kết nối với tài khoản <strong>{driveStatus.accountEmail}</strong>.
+                  Đang đồng bộ với tài khoản <strong>{driveStatus.accountEmail}</strong> (CSDL <code>workhub-db</code>).
                   {driveStatus.lastSyncedAt && (
                     <> Lần đồng bộ gần nhất: {new Date(driveStatus.lastSyncedAt).toLocaleString('vi-VN')}</>
                   )}
@@ -1339,27 +1332,10 @@ export function App() {
               ) : (
                 <form onSubmit={handleConnectDrive}>
                   <p style={{ fontSize: 13, color: 'var(--muted)' }}>
-                    Dán OAuth 2.0 Client ID & Client Secret (loại Desktop app) — bộ khóa này dùng chung luôn cho ứng dụng Android mà không cần SHA-1.
+                    Nhấn nút bên dưới để đăng nhập tài khoản Google của bạn — không cần nhập Client ID hay Client Secret. Dữ liệu sẽ tự động đồng bộ hai chiều giữa Windows và Android qua Google Cloud Firestore (gói miễn phí Starter Tier).
                   </p>
-                  <div className="field">
-                    <label>Google OAuth Client ID (Desktop App)</label>
-                    <input
-                      value={clientId}
-                      onChange={(e) => setClientId(e.target.value)}
-                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Google OAuth Client Secret</label>
-                    <input
-                      type="password"
-                      value={clientSecret}
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      placeholder="GOCSPX-..."
-                    />
-                  </div>
                   <button className="btn btn-primary" type="submit" disabled={authBusy}>
-                    {authBusy ? 'Đang mở trình duyệt đăng nhập...' : 'Đăng nhập Google & Đồng bộ ngay'}
+                    {authBusy ? 'Đang mở trình duyệt đăng nhập...' : 'Đăng nhập Google (Google Cloud)'}
                   </button>
                 </form>
               )}

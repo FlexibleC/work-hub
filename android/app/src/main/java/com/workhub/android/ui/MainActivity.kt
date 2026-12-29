@@ -13,7 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.workhub.android.data.LocalRepository
 import com.workhub.android.notifications.DailyReminderScheduler
-import com.workhub.android.sync.GoogleDriveSyncManager
+import com.workhub.android.sync.FirebaseCloudSyncManager
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var repository: LocalRepository
-    private lateinit var driveSyncManager: GoogleDriveSyncManager
+    private lateinit var cloudSyncManager: FirebaseCloudSyncManager
     private val requestedTab = mutableStateOf("dashboard")
     private val externalSyncMessage = mutableStateOf<String?>(null)
     private val workspaceReloadTick = mutableStateOf(0)
@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
-    // Storage Access Framework: Save workspace.json directly to Google Drive or local storage (no API key needed)
+    // Storage Access Framework: Save workspace.json directly to Google Drive or local storage (optional backup)
     private val exportBackupLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
             if (uri == null) return@registerForActivityResult
@@ -37,13 +37,13 @@ class MainActivity : ComponentActivity() {
                 contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(repository.exportWorkspaceJson().toByteArray(Charsets.UTF_8))
                 }
-                externalSyncMessage.value = "Đã lưu tệp workspace.json thành công (có thể chọn lưu thẳng vào Google Drive)!"
+                externalSyncMessage.value = "Đã lưu tệp sao lưu workspace.json thành công!"
             }.onFailure { err ->
                 externalSyncMessage.value = "Lỗi lưu tệp: ${err.message}"
             }
         }
 
-    // Storage Access Framework: Open & conflict-free merge workspace.json directly from Google Drive
+    // Storage Access Framework: Open & conflict-free merge workspace.json
     private val importBackupLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             if (uri == null) return@registerForActivityResult
@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
                     ?: error("Không đọc được nội dung tệp.")
                 repository.importAndMergeWorkspaceJson(raw)
                 workspaceReloadTick.value += 1
-                externalSyncMessage.value = "Đã mở & gộp dữ liệu thành công từ tệp Google Drive / máy!"
+                externalSyncMessage.value = "Đã nhập & gộp dữ liệu thành công!"
             }.onFailure { err ->
                 externalSyncMessage.value = "Lỗi nhập tệp JSON: ${err.message}"
             }
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repository = LocalRepository(applicationContext)
-        driveSyncManager = GoogleDriveSyncManager(applicationContext, repository)
+        cloudSyncManager = FirebaseCloudSyncManager(applicationContext, repository)
 
         DailyReminderScheduler.ensureChannel(this)
         val settings = repository.readWorkspace().settings
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             WorkHubApp(
                 repository = repository,
-                driveSyncManager = driveSyncManager,
+                cloudSyncManager = cloudSyncManager,
                 requestedTab = requestedTab.value,
                 workspaceReloadTick = workspaceReloadTick.value,
                 externalSyncMessage = externalSyncMessage.value,

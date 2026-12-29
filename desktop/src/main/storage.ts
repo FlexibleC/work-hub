@@ -14,12 +14,21 @@ export interface StoredTokens {
   email?: string;
 }
 
+export interface CloudAuthSession {
+  uid: string;
+  email?: string;
+  idToken: string;
+  refreshToken: string;
+  expiryDate: number;
+}
+
 export class LocalStorage {
   private readonly rootDir: string;
   private readonly logsDir: string;
   private readonly workspacePath: string;
   private readonly oauthConfigPath: string;
   private readonly tokenPath: string;
+  private readonly cloudSessionPath: string;
 
   constructor(baseDir: string) {
     this.rootDir = path.join(baseDir, 'workhub-data');
@@ -27,6 +36,7 @@ export class LocalStorage {
     this.workspacePath = path.join(this.rootDir, 'workspace.json');
     this.oauthConfigPath = path.join(this.rootDir, 'oauth-config.json');
     this.tokenPath = path.join(this.rootDir, 'oauth-tokens.json');
+    this.cloudSessionPath = path.join(this.rootDir, 'cloud-session.json');
     fs.mkdirSync(this.logsDir, { recursive: true });
   }
 
@@ -94,6 +104,21 @@ export class LocalStorage {
   clearTokens(): void {
     if (fs.existsSync(this.tokenPath)) {
       fs.unlinkSync(this.tokenPath);
+    }
+  }
+
+  readCloudSession(): CloudAuthSession | null {
+    if (!fs.existsSync(this.cloudSessionPath)) return null;
+    return JSON.parse(fs.readFileSync(this.cloudSessionPath, 'utf-8')) as CloudAuthSession;
+  }
+
+  writeCloudSession(session: CloudAuthSession): void {
+    fs.writeFileSync(this.cloudSessionPath, JSON.stringify(session, null, 2), 'utf-8');
+  }
+
+  clearCloudSession(): void {
+    if (fs.existsSync(this.cloudSessionPath)) {
+      fs.unlinkSync(this.cloudSessionPath);
     }
   }
 }

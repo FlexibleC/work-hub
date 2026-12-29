@@ -22,6 +22,7 @@ class LocalRepository(context: Context) {
     private val workspaceFile = File(rootDir, "workspace.json")
     private val oauthConfigFile = File(rootDir, "oauth-config.json")
     private val tokensFile = File(rootDir, "oauth-tokens.json")
+    private val cloudSessionFile = File(rootDir, "cloud-session.json")
 
     fun readWorkspace(): WorkspaceData {
         if (!workspaceFile.exists()) {
@@ -101,5 +102,20 @@ class LocalRepository(context: Context) {
 
     fun clearTokens() {
         if (tokensFile.exists()) tokensFile.delete()
+    }
+
+    fun readCloudSession(): com.workhub.android.model.CloudAuthSession? {
+        if (!cloudSessionFile.exists()) return null
+        return runCatching {
+            json.decodeFromString<com.workhub.android.model.CloudAuthSession>(cloudSessionFile.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    fun writeCloudSession(session: com.workhub.android.model.CloudAuthSession) {
+        cloudSessionFile.writeText(json.encodeToString(session), Charsets.UTF_8)
+    }
+
+    fun clearCloudSession() {
+        if (cloudSessionFile.exists()) cloudSessionFile.delete()
     }
 }
