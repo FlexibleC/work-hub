@@ -1,0 +1,17 @@
+# Node / Electron Desktop
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

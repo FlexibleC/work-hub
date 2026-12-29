@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://workhub.local/workspace.schema.json",
+  "title": "WorkHub Workspace",
+  "type": "object",
+  "required": ["schemaVersion", "updatedAt", "projects", "tasks", "settings"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "color", "category", "status", "updatedAt", "deleted"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "color": { "type": "string" },
+          "category": { "type": "string", "enum": ["project", "personal"] },
+          "status": { "type": "string", "enum": ["active", "on_hold", "completed", "archived"] },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean" }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "status", "priority", "progress", "createdAt", "updatedAt", "deleted"],
+        "properties": {
+          "id": { "type": "string" },
+          "projectId": { "type": ["string", "null"] },
+          "title": { "type": "string" },
+          "notes": { "type": "string" },
+          "status": { "type": "string", "enum": ["todo", "in_progress", "blocked", "done"] },
+          "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+          "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "scheduledDate": { "type": ["string", "null"] },
+          "dueDate": { "type": ["string", "null"] },
+          "rescheduleHistory": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["fromDate", "toDate", "at"],
+              "properties": {
+                "fromDate": { "type": ["string", "null"] },
+                "toDate": { "type": "string" },
+                "reason": { "type": "string" },
+                "at": { "type": "string", "format": "date-time" }
+              }
+            }
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean" }
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": ["dailyReviewEnabled", "dailyReviewTime", "autoSyncIntervalMinutes", "updatedAt"],
+      "properties": {
+        "dailyReviewEnabled": { "type": "boolean" },
+        "dailyReviewTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "autoSyncIntervalMinutes": { "type": "integer", "minimum": 1 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
