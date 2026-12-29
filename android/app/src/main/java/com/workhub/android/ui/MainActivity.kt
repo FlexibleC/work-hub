@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private val requestedTab = mutableStateOf("dashboard")
     private val externalSyncMessage = mutableStateOf<String?>(null)
     private val workspaceReloadTick = mutableStateOf(0)
+    private val cloudSignInTick = mutableStateOf(0)
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -77,7 +78,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleIntentTab(intent)
+        handleIntent(intent)
 
         setContent {
             WorkHubApp(
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 cloudSyncManager = cloudSyncManager,
                 requestedTab = requestedTab.value,
                 workspaceReloadTick = workspaceReloadTick.value,
+                cloudSignInTick = cloudSignInTick.value,
                 externalSyncMessage = externalSyncMessage.value,
                 onConsumeExternalMessage = { externalSyncMessage.value = null },
                 onExportWorkspaceToDrivePicker = {
@@ -105,10 +107,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIntentTab(intent)
+        handleIntent(intent)
     }
 
-    private fun handleIntentTab(intent: Intent?) {
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data
+        if (data != null && data.scheme == "workhub" && data.host == "auth-callback") {
+            val status = cloudSyncManager.handleAuthCallbackUri(data)
+            if (status.connected) {
+                cloudSignInTick.value += 1
+                requestedTab.value = "settings"
+                externalSyncMessage.value = "Đăng nhập Google thành công (${status.accountEmail.orEmpty()})! Đang đồng bộ..."
+            } else {
+                externalSyncMessage.value = status.error ?: "Đăng nhập Google thất bại."
+            }
+            return
+        }
         val tab = intent?.getStringExtra(EXTRA_OPEN_TAB)
         if (!tab.isNullOrBlank()) {
             requestedTab.value = if (tab == "review") "journal" else tab

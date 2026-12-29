@@ -42,8 +42,7 @@ class FirebaseCloudSyncManager(
         const val PROJECT_ID = "galvanized-agility-73zd3"
         const val DATABASE_ID = "workhub-db"
         const val API_KEY = "AIzaSyAFlaQcSWJ7UNXfeomMQ3Oja6cbqYRUYPI"
-        const val AUTH_DOMAIN = "galvanized-agility-73zd3.firebaseapp.com"
-        const val APP_ID = "1:1009756038728:web:548832bb61f65e61491a7d"
+        const val AUTH_RELAY_URL = "https://workhub-auth-1009756038728.asia-southeast1.run.app/?platform=android"
         private const val FIRESTORE_BASE =
             "https://firestore.googleapis.com/v1/projects/$PROJECT_ID/databases/$DATABASE_ID/documents"
     }
@@ -54,14 +53,6 @@ class FirebaseCloudSyncManager(
         encodeDefaults = true
         prettyPrint = true
     }
-
-    @Serializable
-    private data class CallbackPayload(
-        val uid: String,
-        val email: String? = null,
-        val idToken: String,
-        val refreshToken: String
-    )
 
     @Serializable
     private data class SecureTokenResponse(
@@ -85,192 +76,50 @@ class FirebaseCloudSyncManager(
     }
 
     /**
-     * Opens a temporary http://localhost:<port>/login page in Chrome using Firebase Web Auth
-     * (localhost is authorized in Firebase Auth), completing Google Sign-In in 1 tap.
+     * Opens the official HTTPS Auth Relay on Cloud Run in Chrome.
+     * Upon Google Sign-In success, the page redirects back via `workhub://auth-callback#...`.
      */
-    suspend fun signInWithGoogle(): DriveSyncStatus = withContext(Dispatchers.IO) {
-        try {
-            val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
-            server.soTimeout = 180_000
-            val port = server.localPort
-            val loginUrl = "http://localhost:$port/login"
+    fun launchBrowserSignIn() {
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(AUTH_RELAY_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(browserIntent)
+    }
 
-            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(browserIntent)
-
-            var session: CloudAuthSession? = null
-            val deadline = System.currentTimeMillis() + 180_000L
-
-            server.use { ss ->
-                while (session == null && System.currentTimeMillis() < deadline) {
-                    ss.accept().use { socket ->
-                        socket.soTimeout = 15_000
-                        val input = BufferedInputStream(socket.getInputStream())
-                        val reqBytes = readHttpRequest(input)
-                        val reqText = String(reqBytes, Charsets.UTF_8)
-                        val headerPart = reqText.substringBefore("\r\n\r\n")
-                        val bodyPart = reqText.substringAfter("\r\n\r\n", "")
-                        val requestLine = headerPart.lines().firstOrNull().orEmpty()
-                        val parts = requestLine.split(" ")
-                        val method = parts.getOrNull(0).orEmpty()
-                        val path = parts.getOrNull(1).orEmpty().substringBefore("?")
-
-                        when {
-                            method == "POST" && path == "/done" -> {
-                                val payload = json.decodeFromString<CallbackPayload>(bodyPart.trim())
-                                session = CloudAuthSession(
-                                    uid = payload.uid,
-                                    email = payload.email,
-                                    idToken = payload.idToken,
-                                    refreshToken = payload.refreshToken,
-                                    expiryDateMillis = System.currentTimeMillis() + 55 * 60_000L
-                                )
-                                val okJson = "{\"ok\":true}"
-                                val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${okJson.length}\r\nConnection: close\r\n\r\n$okJson"
-                                socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-                                socket.getOutputStream().flush()
-                            }
-                            method == "GET" && (path == "/login" || path == "/") -> {
-                                val html = buildLoginHtml()
-                                val bytes = html.toByteArray(Charsets.UTF_8)
-                                val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-                                socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-                                socket.getOutputStream().write(bytes)
-                                socket.getOutputStream().flush()
-                            }
-                            else -> {
-                                val resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                                socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-                                socket.getOutputStream().flush()
-                            }
-                        }
-                    }
+    fun handleAuthCallbackUri(uri: Uri): DriveSyncStatus {
+        return runCatching {
+            val rawParams = uri.fragment?.takeIf { it.isNotBlank() } ?: uri.encodedQuery.orEmpty()
+            val params = rawParams.split("&")
+                .mapNotNull { kv ->
+                    val idx = kv.indexOf('=')
+                    if (idx <= 0) null
+                    else Uri.decode(kv.substring(0, idx)) to Uri.decode(kv.substring(idx + 1))
                 }
+                .toMap()
+
+            val uid = params["uid"].orEmpty()
+            val email = params["email"].orEmpty().ifBlank { null }
+            val idToken = params["idToken"].orEmpty()
+            val refreshToken = params["refreshToken"].orEmpty()
+
+            if (uid.isBlank() || idToken.isBlank()) {
+                error("Thiếu thông tin xác thực từ Google.")
             }
 
-            val saved = session ?: error("Hết thời gian chờ đăng nhập Google (3 phút).")
-            repository.writeCloudSession(saved)
-            DriveSyncStatus(connected = true, accountEmail = saved.email)
-        } catch (e: Exception) {
-            DriveSyncStatus(
-                connected = false,
-                error = "Lỗi đăng nhập Google Cloud: ${e.message ?: e.javaClass.simpleName}"
+            repository.writeCloudSession(
+                CloudAuthSession(
+                    uid = uid,
+                    email = email,
+                    idToken = idToken,
+                    refreshToken = refreshToken,
+                    expiryDateMillis = System.currentTimeMillis() + 55 * 60_000L
+                )
             )
+            DriveSyncStatus(connected = true, accountEmail = email)
+        }.getOrElse { e ->
+            DriveSyncStatus(connected = false, error = "Lỗi xác thực Google: ${e.message}")
         }
     }
-
-    private fun readHttpRequest(input: BufferedInputStream): ByteArray {
-        val buffer = mutableListOf<Byte>()
-        val temp = ByteArray(4096)
-        var headerEnd = -1
-        var contentLength = 0
-
-        while (true) {
-            val read = input.read(temp)
-            if (read <= 0) break
-            for (i in 0 until read) buffer.add(temp[i])
-            if (headerEnd == -1) {
-                val str = String(buffer.toByteArray(), Charsets.ISO_8859_1)
-                val idx = str.indexOf("\r\n\r\n")
-                if (idx != -1) {
-                    headerEnd = idx + 4
-                    val clLine = str.substring(0, idx).lines()
-                        .firstOrNull { it.lowercase().startsWith("content-length:") }
-                    contentLength = clLine?.substringAfter(":")?.trim()?.toIntOrNull() ?: 0
-                }
-            }
-            if (headerEnd != -1 && buffer.size >= headerEnd + contentLength) break
-        }
-        return buffer.toByteArray()
-    }
-
-    private fun buildLoginHtml(): String = """
-        <!DOCTYPE html>
-        <html lang="vi">
-        <head>
-          <meta charset="UTF-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <title>WorkHub — Đăng nhập Google Cloud</title>
-          <style>
-            body { font-family: system-ui, sans-serif; background: #f4f6fa; color: #0f172a; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 20px; }
-            .card { background: #fff; border-radius: 16px; padding: 28px; max-width: 420px; width: 100%; box-shadow: 0 6px 24px rgba(15,23,42,0.08); text-align: center; }
-            h2 { margin: 0 0 8px; }
-            p { color: #475569; font-size: 14px; }
-            button { margin-top: 16px; width: 100%; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 13px 16px; font-size: 15px; font-weight: 600; cursor: pointer; }
-            .ok { color: #10b981; font-weight: 700; }
-            .err { color: #ef4444; font-size: 13px; margin-top: 10px; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <h2>WorkHub • Google Cloud</h2>
-            <p id="status">Đang kiểm tra phiên đăng nhập Google...</p>
-            <button id="loginBtn" style="display:none">Đăng nhập bằng tài khoản Google</button>
-            <div id="err" class="err"></div>
-          </div>
-          <script type="module">
-            import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-            import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-
-            const app = initializeApp({
-              apiKey: '$API_KEY',
-              authDomain: '$AUTH_DOMAIN',
-              projectId: '$PROJECT_ID',
-              appId: '$APP_ID'
-            });
-            const auth = getAuth(app);
-            const provider = new GoogleAuthProvider();
-            const statusEl = document.getElementById('status');
-            const btn = document.getElementById('loginBtn');
-            const errEl = document.getElementById('err');
-
-            async function finishSignIn(user) {
-              statusEl.textContent = 'Đang đồng bộ phiên về ứng dụng WorkHub...';
-              const idToken = await user.getIdToken(true);
-              await fetch('/done', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  uid: user.uid,
-                  email: user.email || '',
-                  idToken,
-                  refreshToken: user.refreshToken || ''
-                })
-              });
-              statusEl.innerHTML = '<span class="ok">Đăng nhập thành công (' + (user.email || '') + ')!</span><br/><br/>Bạn có thể đóng tab này và quay lại ứng dụng WorkHub.';
-              btn.style.display = 'none';
-            }
-
-            btn.onclick = () => {
-              errEl.textContent = '';
-              statusEl.textContent = 'Đang chuyển sang trang đăng nhập Google...';
-              signInWithRedirect(auth, provider);
-            };
-
-            try {
-              const res = await getRedirectResult(auth);
-              if (res && res.user) {
-                await finishSignIn(res.user);
-              } else {
-                onAuthStateChanged(auth, async (user) => {
-                  if (user) {
-                    await finishSignIn(user);
-                  } else {
-                    statusEl.textContent = 'Nhấn nút bên dưới để kết nối tài khoản Google với WorkHub (đồng bộ Cloud Firestore miễn phí).';
-                    btn.style.display = 'block';
-                  }
-                });
-              }
-            } catch (e) {
-              errEl.textContent = e.message || String(e);
-              btn.style.display = 'block';
-            }
-          </script>
-        </body>
-        </html>
-    """.trimIndent()
 
     private fun getValidSession(): CloudAuthSession {
         val current = repository.readCloudSession() ?: error("Chưa đăng nhập Google Cloud.")

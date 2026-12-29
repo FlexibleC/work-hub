@@ -47,6 +47,15 @@ export class FirebaseCloudSync {
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
         const urlPath = (req.url ?? '/').split('?')[0];
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
 
         if (req.method === 'POST' && urlPath === '/done') {
           let body = '';
@@ -79,12 +88,6 @@ export class FirebaseCloudSync {
           return;
         }
 
-        if (req.method === 'GET' && (urlPath === '/login' || urlPath === '/')) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(this.buildLoginHtml());
-          return;
-        }
-
         res.writeHead(404);
         res.end('Not found');
       });
@@ -92,7 +95,9 @@ export class FirebaseCloudSync {
       server.listen(0, '127.0.0.1', () => {
         const address = server.address();
         const port = typeof address === 'object' && address ? address.port : 0;
-        shell.openExternal(`http://localhost:${port}/login`);
+        shell.openExternal(
+          `https://workhub-auth-1009756038728.asia-southeast1.run.app/?platform=windows&port=${port}`
+        );
       });
 
       setTimeout(() => {

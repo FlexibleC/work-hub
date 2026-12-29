@@ -147,6 +147,7 @@ fun WorkHubApp(
     cloudSyncManager: FirebaseCloudSyncManager,
     requestedTab: String,
     workspaceReloadTick: Int,
+    cloudSignInTick: Int,
     externalSyncMessage: String?,
     onConsumeExternalMessage: () -> Unit,
     onExportWorkspaceToDrivePicker: () -> Unit,
@@ -183,8 +184,6 @@ fun WorkHubApp(
             )
         )
     }
-
-    var authBusy by remember { mutableStateOf(false) }
 
     val isDarkTheme = workspace.settings.theme == "dark"
 
@@ -226,6 +225,15 @@ fun WorkHubApp(
                 snackbarHostState.showSnackbar(
                     status.error?.let { "Lỗi đồng bộ: $it" } ?: "Đã đồng bộ hai chiều với Google Cloud Firestore!"
                 )
+            }
+        }
+    }
+
+    LaunchedEffect(cloudSignInTick) {
+        if (cloudSignInTick > 0) {
+            driveStatus = cloudSyncManager.getStatus()
+            if (driveStatus.connected) {
+                triggerSync(silent = false)
             }
         }
     }
@@ -868,24 +876,11 @@ fun WorkHubApp(
 
                                         if (!driveStatus.connected) {
                                             Button(
-                                                enabled = !authBusy,
-                                                onClick = {
-                                                    scope.launch {
-                                                        authBusy = true
-                                                        val status = cloudSyncManager.signInWithGoogle()
-                                                        driveStatus = status
-                                                        authBusy = false
-                                                        if (status.connected) {
-                                                            triggerSync()
-                                                        } else {
-                                                            snackbarHostState.showSnackbar(status.error ?: "Đăng nhập thất bại")
-                                                        }
-                                                    }
-                                                },
+                                                onClick = { cloudSyncManager.launchBrowserSignIn() },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    if (authBusy) "Đang chờ xác nhận trên trình duyệt..." else "Đăng nhập Google (Google Cloud)",
+                                                    "Đăng nhập Google (Google Cloud)",
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
