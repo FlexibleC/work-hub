@@ -124,4 +124,40 @@ object DailyReminderScheduler {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
         }
     }
+
+    fun scheduleTaskReminders(context: Context, tasks: List<com.workhub.android.model.TaskItem>) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        val nowMs = System.currentTimeMillis()
+        for (task in tasks) {
+            if (task.deleted || task.status == "done" || task.reminderAt.isNullOrBlank()) continue
+            val triggerMs = runCatching {
+                val ldt = java.time.LocalDateTime.parse(task.reminderAt)
+                ldt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull() ?: continue
+            if (triggerMs <= nowMs) continue
+
+            val reqCode = (task.id.hashCode() and 0x7FFFFFFF) % 50000 + 10000
+            val intent = Intent(context, TaskReminderReceiver::class.java).apply {
+                putExtra("task_title", task.title)
+                putExtra("task_notes", task.notes)
+                putExtra("notif_id", reqCode)
+            }
+            val pi = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            }
+        }
+    }
 }

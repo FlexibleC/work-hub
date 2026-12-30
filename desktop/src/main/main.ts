@@ -167,7 +167,7 @@ function registerIpc(): void {
 app.whenReady().then(() => {
   storage = new LocalStorage(app.getPath('userData'));
   cloudSync = new FirebaseCloudSync(storage);
-  scheduler = new DailyReminderScheduler(storage, () => showWindowAndNavigate('review'));
+  scheduler = new DailyReminderScheduler(storage, (tab) => showWindowAndNavigate(tab));
 
   registerIpc();
   createWindow();

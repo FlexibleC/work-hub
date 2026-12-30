@@ -10,6 +10,22 @@ data class SubtaskItem(
 )
 
 @Serializable
+data class MilestoneItem(
+    val id: String,
+    val title: String,
+    val targetDate: String, // YYYY-MM-DD
+    val done: Boolean = false
+)
+
+@Serializable
+data class MeetingNoteItem(
+    val id: String,
+    val date: String, // YYYY-MM-DD
+    val title: String,
+    val content: String = ""
+)
+
+@Serializable
 data class Project(
     val id: String,
     val name: String,
@@ -17,6 +33,8 @@ data class Project(
     val color: String = "#2563EB",
     val category: String = "project", // "project" | "personal"
     val status: String = "active",    // "active" | "on_hold" | "completed" | "archived"
+    val milestones: List<MilestoneItem> = emptyList(),
+    val meetingNotes: List<MeetingNoteItem> = emptyList(),
     val updatedAt: String,
     val deleted: Boolean = false
 )
@@ -40,6 +58,15 @@ data class TaskItem(
     val progress: Int = 0,
     val scheduledDate: String? = null,
     val dueDate: String? = null,
+    val isInbox: Boolean = false,
+    val estimatedMinutes: Int = 30,
+    val actualMinutes: Int = 0,
+    val timeBlockStart: String? = null, // HH:mm
+    val reminderAt: String? = null,     // YYYY-MM-DDTHH:mm
+    val recurrence: String = "none",    // "none" | "daily" | "weekly" | "monthly"
+    val tags: List<String> = emptyList(),
+    val eisenhower: String = "schedule", // "do_now" | "schedule" | "delegate" | "eliminate"
+    val links: List<String> = emptyList(),
     val subtasks: List<SubtaskItem> = emptyList(),
     val rescheduleHistory: List<RescheduleEntry> = emptyList(),
     val createdAt: String,
@@ -51,6 +78,9 @@ data class TaskItem(
 data class WorkspaceSettings(
     val dailyReviewEnabled: Boolean = true,
     val dailyReviewTime: String = "17:30",
+    val morningPlanTime: String = "08:30",
+    val dailyCapacityMinutes: Int = 480,
+    val pomodoroMinutes: Int = 25,
     val autoSyncIntervalMinutes: Int = 5,
     val theme: String = "light", // "light" | "dark"
     val updatedAt: String

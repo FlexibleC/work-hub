@@ -9,10 +9,14 @@ import {
   Cloud,
   Download,
   Edit3,
+  FileText,
   FolderKanban,
+  Inbox,
   Moon,
+  Play,
   Plus,
   RefreshCw,
+  Repeat,
   Settings,
   Sun,
   Trash2,
@@ -21,17 +25,30 @@ import {
 import {
   DailyLog,
   DriveSyncStatus,
+  EisenhowerQuadrant,
   Project,
   ProjectCategory,
   ProjectStatus,
+  RecurrenceType,
   SubtaskItem,
   TaskItem,
   TaskPriority,
   TaskStatus,
   WorkspaceData,
 } from '../shared/types';
+import {
+  EisenhowerMatrixView,
+  FocusTimerBar,
+  formatMinutes,
+  KanbanBoardView,
+  ProjectDetailModal,
+  TaskLinksRow,
+  WeeklyPlannerView,
+  WeeklyReviewModal,
+} from './components/WorkHubV3Views';
 
 type TabKey = 'dashboard' | 'tasks' | 'projects' | 'review' | 'logs' | 'settings';
+type TaskViewMode = 'list' | 'kanban' | 'eisenhower' | 'weekly';
 
 function getToday(): string {
   const d = new Date();
@@ -47,6 +64,13 @@ function addDays(baseIso: string, days: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
     dt.getDate()
   ).padStart(2, '0')}`;
+}
+
+function nextRecurrenceDate(baseIso: string, rec: RecurrenceType): string {
+  if (rec === 'daily') return addDays(baseIso, 1);
+  if (rec === 'weekly') return addDays(baseIso, 7);
+  if (rec === 'monthly') return addDays(baseIso, 30);
+  return baseIso;
 }
 
 const PRIORITY_LABELS: Record<TaskPriority, string> = {
@@ -68,6 +92,13 @@ const PROJ_STATUS_LABELS: Record<ProjectStatus, string> = {
   on_hold: 'Tạm dừng',
   completed: 'Hoàn thành',
   archived: 'Lưu trữ',
+};
+
+const RECURRENCE_LABELS: Record<RecurrenceType, string> = {
+  none: 'Không lặp',
+  daily: 'Hàng ngày',
+  weekly: 'Hàng tuần',
+  monthly: 'Hàng tháng',
 };
 
 function DonutChart({
@@ -129,6 +160,7 @@ function DonutChart({
 
 export function App() {
   const [tab, setTab] = useState<TabKey>('dashboard');
+  const [taskViewMode, setTaskViewMode] = useState<TaskViewMode>('list');
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [driveStatus, setDriveStatus] = useState<DriveSyncStatus>({
     connected: false,
@@ -136,17 +168,20 @@ export function App() {
     folderName: 'WorkHub',
   });
   const [autoStart, setAutoStart] = useState(false);
-
-  // OAuth form
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Quick Inbox input & Focus Timer & Weekly Report
+  const [inboxInput, setInboxInput] = useState('');
+  const [focusTask, setFocusTask] = useState<TaskItem | null>(null);
+  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
+  const [detailProject, setDetailProject] = useState<Project | null>(null);
+
   // Search & filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'today' | 'overdue' | 'blocked' | 'done'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'inbox' | 'today' | 'overdue' | 'blocked' | 'done'>('all');
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
 
   // Modals
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
@@ -164,6 +199,13 @@ export function App() {
   const [taskStatus, setTaskStatus] = useState<TaskStatus>('todo');
   const [taskScheduledDate, setTaskScheduledDate] = useState<string>(getToday());
   const [taskDueDate, setTaskDueDate] = useState<string>('');
+  const [taskEstimatedMin, setTaskEstimatedMin] = useState<number>(30);
+  const [taskTimeBlock, setTaskTimeBlock] = useState<string>('');
+  const [taskReminderAt, setTaskReminderAt] = useState<string>('');
+  const [taskRecurrence, setTaskRecurrence] = useState<RecurrenceType>('none');
+  const [taskEisenhower, setTaskEisenhower] = useState<EisenhowerQuadrant>('schedule');
+  const [taskTagsText, setTaskTagsText] = useState<string>('');
+  const [taskLinksText, setTaskLinksText] = useState<string>('');
   const [taskNotes, setTaskNotes] = useState('');
   const [taskSubtasks, setTaskSubtasks] = useState<SubtaskItem[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
@@ -196,19 +238,14 @@ export function App() {
 
   useEffect(() => {
     (async () => {
-      const [ws, status, oauth, dates, auto] = await Promise.all([
+      const [ws, status, dates, auto] = await Promise.all([
         window.workhub.getWorkspace(),
         window.workhub.getDriveStatus(),
-        window.workhub.getOAuthConfig(),
         window.workhub.listDailyLogDates(),
         window.workhub.getAutoStart(),
       ]);
       setWorkspace(ws);
       setDriveStatus(status);
-      if (oauth) {
-        setClientId(oauth.clientId);
-        setClientSecret(oauth.clientSecret);
-      }
       setLogDates(dates);
       setAutoStart(auto);
     })();
@@ -262,11 +299,32 @@ export function App() {
     return map;
   }, [activeProjects]);
 
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of activeTasks) {
+      for (const tag of t.tags ?? []) set.add(tag);
+    }
+    return Array.from(set).sort();
+  }, [activeTasks]);
+
+  const inboxCount = useMemo(
+    () => activeTasks.filter((t) => t.isInbox && t.status !== 'done').length,
+    [activeTasks]
+  );
+
   const pendingForReview = useMemo(
     () =>
       activeTasks.filter(
-        (t) => t.status !== 'done' && (!t.scheduledDate || t.scheduledDate <= today)
+        (t) => t.status !== 'done' && !t.isInbox && (!t.scheduledDate || t.scheduledDate <= today)
       ),
+    [activeTasks, today]
+  );
+
+  const todayLoadMinutes = useMemo(
+    () =>
+      activeTasks
+        .filter((t) => t.status !== 'done' && t.scheduledDate === today)
+        .reduce((acc, t) => acc + (t.estimatedMinutes ?? 30), 0),
     [activeTasks, today]
   );
 
@@ -275,12 +333,19 @@ export function App() {
     return activeTasks
       .filter((t) => {
         const matchQ =
-          !q || t.title.toLowerCase().includes(q) || t.notes.toLowerCase().includes(q);
+          !q ||
+          t.title.toLowerCase().includes(q) ||
+          t.notes.toLowerCase().includes(q) ||
+          (t.tags ?? []).some((tg) => tg.toLowerCase().includes(q));
         const matchProj =
           selectedProjectFilter === 'all' || t.projectId === selectedProjectFilter;
+        const matchTag =
+          selectedTagFilter === 'all' || (t.tags ?? []).includes(selectedTagFilter);
         const matchStatus =
           statusFilter === 'all'
             ? true
+            : statusFilter === 'inbox'
+            ? Boolean(t.isInbox) && t.status !== 'done'
             : statusFilter === 'today'
             ? t.status !== 'done' && (!t.scheduledDate || t.scheduledDate <= today)
             : statusFilter === 'overdue'
@@ -288,15 +353,51 @@ export function App() {
             : statusFilter === 'blocked'
             ? t.status === 'blocked'
             : t.status === 'done';
-        return matchQ && matchProj && matchStatus;
+        return matchQ && matchProj && matchTag && matchStatus;
       })
       .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
-  }, [activeTasks, searchQuery, selectedProjectFilter, statusFilter, today]);
+  }, [activeTasks, searchQuery, selectedProjectFilter, selectedTagFilter, statusFilter, today]);
 
   const persistWorkspace = async (next: WorkspaceData) => {
     setWorkspace(next);
     const saved = await window.workhub.saveWorkspace(next);
     setWorkspace(saved);
+  };
+
+  const handleQuickAddInbox = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspace || !inboxInput.trim()) return;
+    const now = new Date().toISOString();
+    const task: TaskItem = {
+      id: `task-${Date.now()}`,
+      projectId: 'personal',
+      title: inboxInput.trim(),
+      notes: '',
+      status: 'todo',
+      priority: 'medium',
+      progress: 0,
+      scheduledDate: null,
+      dueDate: null,
+      isInbox: true,
+      estimatedMinutes: 30,
+      actualMinutes: 0,
+      recurrence: 'none',
+      tags: [],
+      eisenhower: 'schedule',
+      links: [],
+      subtasks: [],
+      rescheduleHistory: [],
+      createdAt: now,
+      updatedAt: now,
+      deleted: false,
+    };
+    await persistWorkspace({
+      ...workspace,
+      updatedAt: now,
+      tasks: [task, ...workspace.tasks],
+    });
+    setInboxInput('');
+    flash('Đã ghi nhanh vào Hộp thư đến (Inbox)!');
   };
 
   const openTaskEditor = (task: TaskItem | null) => {
@@ -307,6 +408,13 @@ export function App() {
     setTaskStatus(task?.status ?? 'todo');
     setTaskScheduledDate(task?.scheduledDate ?? today);
     setTaskDueDate(task?.dueDate ?? '');
+    setTaskEstimatedMin(task?.estimatedMinutes ?? 30);
+    setTaskTimeBlock(task?.timeBlockStart ?? '');
+    setTaskReminderAt(task?.reminderAt ?? '');
+    setTaskRecurrence(task?.recurrence ?? 'none');
+    setTaskEisenhower(task?.eisenhower ?? 'schedule');
+    setTaskTagsText((task?.tags ?? []).join(', '));
+    setTaskLinksText((task?.links ?? []).join('\n'));
     setTaskNotes(task?.notes ?? '');
     setTaskSubtasks(task?.subtasks ?? []);
     setNewSubtaskTitle('');
@@ -326,38 +434,80 @@ export function App() {
   const handleUpdateTask = async (id: string, patch: Partial<TaskItem>) => {
     if (!workspace) return;
     const now = new Date().toISOString();
+    const existing = workspace.tasks.find((t) => t.id === id);
+    let spawnedNext: TaskItem | null = null;
+
+    // Auto-spawn next occurrence when a recurring task is marked done
+    if (
+      existing &&
+      patch.status === 'done' &&
+      existing.status !== 'done' &&
+      existing.recurrence &&
+      existing.recurrence !== 'none'
+    ) {
+      const nextDate = nextRecurrenceDate(existing.scheduledDate ?? today, existing.recurrence);
+      spawnedNext = {
+        ...existing,
+        id: `task-${Date.now()}-rec`,
+        status: 'todo',
+        progress: 0,
+        actualMinutes: 0,
+        scheduledDate: nextDate,
+        dueDate: existing.dueDate ? nextRecurrenceDate(existing.dueDate, existing.recurrence) : null,
+        reminderAt: null,
+        subtasks: (existing.subtasks ?? []).map((s) => ({ ...s, done: false })),
+        rescheduleHistory: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const updatedTasks = workspace.tasks.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            ...patch,
+            progress:
+              patch.status === 'done'
+                ? 100
+                : patch.progress !== undefined
+                ? patch.progress
+                : t.progress,
+            updatedAt: now,
+          }
+        : t
+    );
+
     await persistWorkspace({
       ...workspace,
       updatedAt: now,
-      tasks: workspace.tasks.map((t) =>
-        t.id === id
-          ? {
-              ...t,
-              ...patch,
-              progress:
-                patch.status === 'done'
-                  ? 100
-                  : patch.progress !== undefined
-                  ? patch.progress
-                  : t.progress,
-              updatedAt: now,
-            }
-          : t
-      ),
+      tasks: spawnedNext ? [spawnedNext, ...updatedTasks] : updatedTasks,
     });
+
+    if (spawnedNext) {
+      flash(`Đã hoàn thành & tự tạo kỳ lặp tiếp theo vào ngày ${spawnedNext.scheduledDate}!`);
+    }
   };
 
   const handleSaveTaskModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workspace || !taskTitle.trim()) return;
     const now = new Date().toISOString();
+    const parsedTags = taskTagsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => (s.startsWith('#') ? s : `#${s}`));
+    const parsedLinks = taskLinksText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => /^https?:\/\//i.test(s));
+
     const computedProgress =
       taskStatus === 'done'
         ? 100
         : taskSubtasks.length > 0
-        ? Math.round(
-            (taskSubtasks.filter((s) => s.done).length / taskSubtasks.length) * 100
-          )
+        ? Math.round((taskSubtasks.filter((s) => s.done).length / taskSubtasks.length) * 100)
         : editingTask?.progress ?? 0;
 
     if (editingTask) {
@@ -369,6 +519,14 @@ export function App() {
         progress: computedProgress,
         scheduledDate: taskScheduledDate || null,
         dueDate: taskDueDate || null,
+        isInbox: false,
+        estimatedMinutes: Math.max(5, Number(taskEstimatedMin) || 30),
+        timeBlockStart: taskTimeBlock || null,
+        reminderAt: taskReminderAt || null,
+        recurrence: taskRecurrence,
+        eisenhower: taskEisenhower,
+        tags: parsedTags,
+        links: parsedLinks,
         notes: taskNotes.trim(),
         subtasks: taskSubtasks,
       });
@@ -384,6 +542,15 @@ export function App() {
         progress: computedProgress,
         scheduledDate: taskScheduledDate || today,
         dueDate: taskDueDate || null,
+        isInbox: false,
+        estimatedMinutes: Math.max(5, Number(taskEstimatedMin) || 30),
+        actualMinutes: 0,
+        timeBlockStart: taskTimeBlock || null,
+        reminderAt: taskReminderAt || null,
+        recurrence: taskRecurrence,
+        eisenhower: taskEisenhower,
+        tags: parsedTags,
+        links: parsedLinks,
         subtasks: taskSubtasks,
         rescheduleHistory: [],
         createdAt: now,
@@ -432,6 +599,8 @@ export function App() {
         color: projColor,
         category: projCategory,
         status: projStatus,
+        milestones: [],
+        meetingNotes: [],
         updatedAt: now,
         deleted: false,
       };
@@ -457,6 +626,7 @@ export function App() {
     };
     await handleUpdateTask(rescheduleTask.id, {
       scheduledDate: rescheduleDate,
+      isInbox: false,
       rescheduleHistory: [...rescheduleTask.rescheduleHistory, entry],
     });
     setRescheduleTask(null);
@@ -491,7 +661,10 @@ export function App() {
     setLogDraft({
       ...logDraft,
       date: today,
-      doneSection: doneToday.map((t) => `- [x] ${t.title}`).join('\n') || '- ',
+      doneSection:
+        doneToday
+          .map((t) => `- [x] ${t.title} (${formatMinutes(t.actualMinutes ?? 0)})`)
+          .join('\n') || '- ',
       statusSection:
         blockedOrInProgress
           .map(
@@ -508,16 +681,14 @@ export function App() {
 
   const handleExportJsonFile = () => {
     if (!workspace) return;
-    const blob = new Blob([JSON.stringify(workspace, null, 2)], {
-      type: 'application/json',
-    });
+    const blob = new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = 'workspace.json';
     a.click();
     URL.revokeObjectURL(url);
-    flash('Đã xuất tệp workspace.json (bạn có thể chép vào thư mục Google Drive WorkHub/).');
+    flash('Đã xuất tệp sao lưu workspace.json.');
   };
 
   const handleImportJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -550,11 +721,11 @@ export function App() {
     if (res.status.error) {
       flash(`Lỗi đồng bộ: ${res.status.error}`);
     } else {
-      flash('Đã đồng bộ hai chiều với Google Drive (WorkHub/).');
+      flash('Đã đồng bộ hai chiều với Google Cloud Firestore!');
     }
   };
 
-  const handleConnectDrive = async (e: React.FormEvent) => {
+  const handleConnectCloud = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
     try {
@@ -574,6 +745,10 @@ export function App() {
   }
 
   const isDark = workspace.settings.theme === 'dark';
+  const dailyCap = workspace.settings.dailyCapacityMinutes ?? 480;
+  const pomodoroMin = workspace.settings.pomodoroMinutes ?? 25;
+  const isOverloaded = todayLoadMinutes > dailyCap;
+
   const doneCount = activeTasks.filter((t) => t.status === 'done').length;
   const inProgCount = activeTasks.filter((t) => t.status === 'in_progress').length;
   const blockedCount = activeTasks.filter((t) => t.status === 'blocked').length;
@@ -583,7 +758,8 @@ export function App() {
   ).length;
   const completionPct =
     activeTasks.length === 0 ? 0 : Math.round((doneCount / activeTasks.length) * 100);
-  const totalReschedules = activeTasks.reduce((acc, t) => acc + t.rescheduleHistory.length, 0);
+  const totalActualMin = activeTasks.reduce((acc, t) => acc + (t.actualMinutes ?? 0), 0);
+  const totalEstimatedMin = activeTasks.reduce((acc, t) => acc + (t.estimatedMinutes ?? 30), 0);
   const bottlenecks = activeTasks
     .filter((t) => t.rescheduleHistory.length > 0)
     .sort((a, b) => b.rescheduleHistory.length - a.rescheduleHistory.length)
@@ -631,6 +807,7 @@ export function App() {
           >
             {task.title}
           </span>
+          {task.isInbox && <span className="tag" style={{ color: '#7c3aed' }}>📥 Inbox</span>}
           {proj && (
             <span className="tag" style={{ borderLeft: `3px solid ${proj.color}` }}>
               {proj.name}
@@ -639,25 +816,16 @@ export function App() {
           <span className={`tag priority-${task.priority}`}>
             {PRIORITY_LABELS[task.priority]}
           </span>
-          <select
-            value={task.status}
-            onChange={(e) =>
-              handleUpdateTask(task.id, { status: e.target.value as TaskStatus })
-            }
-            style={{
-              background: 'var(--surface)',
-              color: 'var(--text)',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
-              padding: '3px 6px',
-              fontSize: 12,
-            }}
-          >
-            <option value="todo">Chưa làm</option>
-            <option value="in_progress">Đang làm</option>
-            <option value="blocked">Đang vướng</option>
-            <option value="done">Hoàn thành</option>
-          </select>
+          {task.recurrence && task.recurrence !== 'none' && (
+            <span className="tag">
+              <Repeat size={10} /> {RECURRENCE_LABELS[task.recurrence]}
+            </span>
+          )}
+          {(task.tags ?? []).map((tg) => (
+            <span key={tg} className="tag" style={{ color: 'var(--primary)' }}>
+              {tg}
+            </span>
+          ))}
         </div>
 
         {task.notes && (
@@ -666,17 +834,20 @@ export function App() {
           </div>
         )}
 
+        <TaskLinksRow links={task.links} />
+
         <div className="task-meta" style={{ paddingLeft: 24 }}>
-          <span>Lịch: {task.scheduledDate ?? 'Chưa xếp'}</span>
-          {task.dueDate && <span>Hạn chót: {task.dueDate}</span>}
+          <span>Lịch: {task.scheduledDate ?? 'Inbox'}</span>
+          {task.timeBlockStart && <span>⏰ {task.timeBlockStart}</span>}
+          <span>
+            ⏱ {formatMinutes(task.actualMinutes ?? 0)} / {formatMinutes(task.estimatedMinutes ?? 30)}
+          </span>
+          {task.reminderAt && <span>🔔 {task.reminderAt.replace('T', ' ')}</span>}
           {isOverdue && <span style={{ color: '#ef4444', fontWeight: 600 }}>Quá lịch</span>}
           {subTotal > 0 && (
             <span style={{ color: 'var(--primary)', fontWeight: 600 }}>
               Checklist: {subDone}/{subTotal}
             </span>
-          )}
-          {task.rescheduleHistory.length > 0 && (
-            <span style={{ color: '#d97706' }}>Dời {task.rescheduleHistory.length} lần</span>
           )}
 
           <div className="progress-wrap">
@@ -702,8 +873,17 @@ export function App() {
           </div>
 
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-            <button className="btn btn-sm" onClick={() => openTaskEditor(task)} title="Sửa chi tiết">
-              <Edit3 size={13} /> Sửa
+            {task.status !== 'done' && (
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => setFocusTask(task)}
+                title="Bắt đầu Pomodoro"
+              >
+                <Play size={12} /> Tập trung
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={() => openTaskEditor(task)}>
+              <Edit3 size={12} /> Sửa
             </button>
             <button
               className="btn btn-warning btn-sm"
@@ -712,14 +892,13 @@ export function App() {
                 setRescheduleDate(addDays(today, 1));
               }}
             >
-              <CalendarClock size={13} /> Dời lịch
+              <CalendarClock size={12} /> Dời
             </button>
             <button
               className="btn btn-danger btn-sm"
               onClick={() => handleUpdateTask(task.id, { deleted: true })}
-              title="Xóa"
             >
-              <Trash2 size={13} />
+              <Trash2 size={12} />
             </button>
           </div>
         </div>
@@ -733,8 +912,8 @@ export function App() {
         <div className="brand">
           <div className="brand-badge">W</div>
           <div>
-            <h1>WorkHub v2</h1>
-            <small>Windows + Android • Drive</small>
+            <h1>WorkHub v3</h1>
+            <small>Windows + Android • Cloud</small>
           </div>
         </div>
 
@@ -742,10 +921,11 @@ export function App() {
           <BarChart3 size={17} /> Tổng quan & Thống kê
         </button>
         <button className={`nav-btn ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>
-          <CheckCircle2 size={17} /> Quản lý công việc
+          <CheckCircle2 size={17} /> Công việc & Quy hoạch
+          {inboxCount > 0 && <span className="nav-badge">{inboxCount}</span>}
         </button>
         <button className={`nav-btn ${tab === 'projects' ? 'active' : ''}`} onClick={() => setTab('projects')}>
-          <FolderKanban size={17} /> Quản trị dự án
+          <FolderKanban size={17} /> Dự án & Milestones
         </button>
         <button className={`nav-btn ${tab === 'review' ? 'active' : ''}`} onClick={() => setTab('review')}>
           <ClipboardCheck size={17} /> Chốt ngày
@@ -755,7 +935,7 @@ export function App() {
           <BookOpen size={17} /> Nhật ký ngày
         </button>
         <button className={`nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-          <Settings size={17} /> Thiết lập & Drive
+          <Settings size={17} /> Thiết lập & Cloud
         </button>
 
         <div className="sidebar-footer">
@@ -767,8 +947,8 @@ export function App() {
             <span className={`dot ${driveStatus.error ? 'error' : driveStatus.connected ? 'online' : ''}`} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {driveStatus.connected
-                ? driveStatus.accountEmail || 'Đã nối Google Drive'
-                : 'Chưa nối Google Drive'}
+                ? driveStatus.accountEmail || 'Đã nối Google Cloud'
+                : 'Chưa nối Google Cloud'}
             </span>
           </div>
           <button
@@ -778,25 +958,86 @@ export function App() {
             disabled={!driveStatus.connected || driveStatus.syncing}
           >
             <RefreshCw size={15} />
-            {driveStatus.syncing ? 'Đang đồng bộ...' : 'Đồng bộ Drive ngay'}
+            {driveStatus.syncing ? 'Đang đồng bộ...' : 'Đồng bộ Cloud ngay'}
           </button>
         </div>
       </aside>
 
       <main className="main">
+        {focusTask && (
+          <FocusTimerBar
+            task={focusTask}
+            defaultMinutes={pomodoroMin}
+            onCompleteSession={async (taskId, loggedMin) => {
+              const target = activeTasks.find((t) => t.id === taskId);
+              if (target) {
+                await handleUpdateTask(taskId, {
+                  actualMinutes: (target.actualMinutes ?? 0) + loggedMin,
+                  status: target.status === 'todo' ? 'in_progress' : target.status,
+                });
+                flash(`Đã ghi nhận ${loggedMin} phút tập trung cho "${target.title}"!`);
+              }
+              setFocusTask(null);
+            }}
+            onClose={() => setFocusTask(null)}
+          />
+        )}
+
         {toastMsg && <div className="banner">{toastMsg}</div>}
-        {driveStatus.error && <div className="banner error">Google Drive: {driveStatus.error}</div>}
+        {driveStatus.error && <div className="banner error">Google Cloud: {driveStatus.error}</div>}
+
+        {/* Quick Inbox Capture Bar on Dashboard & Tasks */}
+        {(tab === 'dashboard' || tab === 'tasks') && (
+          <form className="inbox-bar" onSubmit={handleQuickAddInbox}>
+            <Inbox size={18} color="#7c3aed" />
+            <input
+              value={inboxInput}
+              onChange={(e) => setInboxInput(e.target.value)}
+              placeholder="Ghi nhanh việc phát sinh vào Hộp thư đến (Enter để lưu ngay, phân loại sau)..."
+            />
+            <button type="submit" className="btn btn-primary btn-sm">
+              + Inbox
+            </button>
+          </form>
+        )}
+
+        {/* Daily Capacity Load Bar */}
+        {(tab === 'dashboard' || tab === 'tasks') && (
+          <div className={`capacity-card ${isOverloaded ? 'overloaded' : ''}`}>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
+                <strong>
+                  Quỹ giờ hôm nay: {formatMinutes(todayLoadMinutes)} / {formatMinutes(dailyCap)}
+                </strong>
+                <span style={{ color: isOverloaded ? '#ef4444' : '#10b981', fontWeight: 600 }}>
+                  {isOverloaded
+                    ? `⚠ Quá tải ${formatMinutes(todayLoadMinutes - dailyCap)} — nên dời bớt việc!`
+                    : `✓ Còn dư ${formatMinutes(dailyCap - todayLoadMinutes)}`}
+                </span>
+              </div>
+              <div className="progress-bar">
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${Math.min(100, Math.round((todayLoadMinutes / Math.max(1, dailyCap)) * 100))}%`,
+                    background: isOverloaded ? '#ef4444' : '#2563eb',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {tab === 'dashboard' && (
           <>
             <div className="page-header">
               <div>
                 <h2>Bảng điều khiển & Thống kê ({today})</h2>
-                <p>Toàn cảnh tiến độ đa dự án, việc cá nhân, cảnh báo điểm nghẽn và nhật ký.</p>
+                <p>Toàn cảnh đa dự án, quỹ giờ, hiệu suất Pomodoro và báo cáo tổng kết tuần.</p>
               </div>
               <div style={{ display: 'flex', gap: 10 }}>
-                <button className="btn" onClick={() => setTab('review')}>
-                  Mở phiên chốt ngày
+                <button className="btn" onClick={() => setShowWeeklyReport(true)}>
+                  <FileText size={15} /> Báo cáo tuần (.md)
                 </button>
                 <button className="btn btn-primary" onClick={() => openTaskEditor(null)}>
                   <Plus size={16} /> Thêm công việc
@@ -807,51 +1048,33 @@ export function App() {
             <div className="stats-grid">
               <div className="stat-card">
                 <div className="stat-label">Tỷ lệ hoàn thành</div>
-                <div className="stat-value" style={{ color: '#10b981' }}>
-                  {completionPct}%
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {doneCount}/{activeTasks.length} đầu việc
-                </div>
+                <div className="stat-value" style={{ color: '#10b981' }}>{completionPct}%</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{doneCount}/{activeTasks.length} đầu việc</div>
               </div>
               <div className="stat-card">
                 <div className="stat-label">Quá hạn & Đang vướng</div>
                 <div className="stat-value" style={{ color: overdueCount + blockedCount > 0 ? '#ef4444' : 'var(--text)' }}>
                   {overdueCount + blockedCount}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {overdueCount} quá hạn • {blockedCount} vướng
-                </div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{overdueCount} quá hạn • {blockedCount} vướng</div>
               </div>
               <div className="stat-card">
-                <div className="stat-label">Tổng lượt dời lịch</div>
-                <div className="stat-value" style={{ color: '#f59e0b' }}>
-                  {totalReschedules}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>Theo dõi kỷ luật kế hoạch</div>
+                <div className="stat-label">Giờ thực tế / Dự kiến</div>
+                <div className="stat-value" style={{ color: '#2563eb' }}>{formatMinutes(totalActualMin)}</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>Dự kiến: {formatMinutes(totalEstimatedMin)}</div>
               </div>
               <div className="stat-card">
-                <div className="stat-label">Nhật ký đã ghi</div>
-                <div className="stat-value" style={{ color: '#2563eb' }}>
-                  {logDates.length}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>File Markdown trên Drive</div>
+                <div className="stat-label">Inbox chưa phân loại</div>
+                <div className="stat-value" style={{ color: '#7c3aed' }}>{inboxCount}</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{logDates.length} ngày nhật ký đã ghi</div>
               </div>
             </div>
 
             <div className="charts-grid">
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-header">
-                  <h3>Phân bổ trạng thái</h3>
-                </div>
+                <div className="card-header"><h3>Phân bổ trạng thái</h3></div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-                  <DonutChart
-                    done={doneCount}
-                    inProgress={inProgCount}
-                    blocked={blockedCount}
-                    todo={todoCount}
-                    pct={completionPct}
-                  />
+                  <DonutChart done={doneCount} inProgress={inProgCount} blocked={blockedCount} todo={todoCount} pct={completionPct} />
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
                     <div><span style={{ color: '#10b981' }}>●</span> Hoàn thành: <strong>{doneCount}</strong></div>
                     <div><span style={{ color: '#2563eb' }}>●</span> Đang làm: <strong>{inProgCount}</strong></div>
@@ -862,34 +1085,21 @@ export function App() {
               </div>
 
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-header">
-                  <h3>Tiến độ theo từng dự án & cá nhân</h3>
-                </div>
+                <div className="card-header"><h3>Tiến độ & Thời gian theo dự án</h3></div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {activeProjects.map((proj) => {
                     const tasks = activeTasks.filter((t) => t.projectId === proj.id);
-                    const avg =
-                      tasks.length === 0
-                        ? 0
-                        : Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length);
+                    const avg = tasks.length === 0 ? 0 : Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length);
+                    const act = tasks.reduce((s, t) => s + (t.actualMinutes ?? 0), 0);
                     return (
                       <div key={proj.id}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
                           <span>
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                width: 9,
-                                height: 9,
-                                borderRadius: '50%',
-                                background: proj.color,
-                                marginRight: 8,
-                              }}
-                            />
+                            <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: proj.color, marginRight: 8 }} />
                             <strong>{proj.name}</strong>
                           </span>
                           <span style={{ color: 'var(--muted)' }}>
-                            {avg}% ({tasks.filter((t) => t.status === 'done').length}/{tasks.length})
+                            {avg}% • {formatMinutes(act)} thực tế
                           </span>
                         </div>
                         <div className="progress-bar">
@@ -904,22 +1114,10 @@ export function App() {
 
             {bottlenecks.length > 0 && (
               <div className="card">
-                <div className="card-header">
-                  <h3 style={{ color: '#d97706' }}>Cảnh báo điểm nghẽn (Dời lịch nhiều lần)</h3>
-                </div>
+                <div className="card-header"><h3 style={{ color: '#d97706' }}>Cảnh báo điểm nghẽn (Dời lịch nhiều lần)</h3></div>
                 <div className="task-list">
                   {bottlenecks.map((t) => (
-                    <div
-                      key={t.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 13,
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        background: 'var(--row-bg)',
-                      }}
-                    >
+                    <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '8px 10px', borderRadius: 8, background: 'var(--row-bg)' }}>
                       <span>{t.title}</span>
                       <strong style={{ color: '#ef4444' }}>Dời {t.rescheduleHistory.length} lần</strong>
                     </div>
@@ -934,75 +1132,116 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h2>Quản lý & Quy hoạch công việc</h2>
-                <p>Tìm kiếm, lọc đa chiều, cập nhật tiến độ, checklist đầu việc con và dời lịch.</p>
+                <h2>Công việc & Quy hoạch đa góc nhìn</h2>
+                <p>Chuyển đổi linh hoạt giữa Danh sách, Bảng Kanban, Ma trận Eisenhower 4 ô và Lịch tuần.</p>
               </div>
-              <button className="btn btn-primary" onClick={() => openTaskEditor(null)}>
-                <Plus size={16} /> Thêm công việc
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {([
+                  ['list', 'Danh sách'],
+                  ['kanban', 'Kanban'],
+                  ['eisenhower', 'Ma trận 4 ô'],
+                  ['weekly', 'Lịch tuần'],
+                ] as const).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    className={`chip ${taskViewMode === mode ? 'active' : ''}`}
+                    onClick={() => setTaskViewMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button className="btn btn-primary" onClick={() => openTaskEditor(null)}>
+                  <Plus size={15} /> Thêm việc
+                </button>
+              </div>
             </div>
 
             <div className="toolbar">
               <input
                 className="search-input"
-                placeholder="Tìm kiếm theo tên công việc hoặc ghi chú..."
+                placeholder="Tìm kiếm công việc, ghi chú, #tag..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
               {([
                 ['all', `Tất cả (${activeTasks.length})`],
+                ['inbox', `Inbox (${inboxCount})`],
                 ['today', `Hôm nay (${pendingForReview.length})`],
                 ['overdue', `Quá hạn (${overdueCount})`],
-                ['blocked', `Đang vướng (${blockedCount})`],
-                ['done', `Hoàn thành (${doneCount})`],
+                ['blocked', `Vướng (${blockedCount})`],
+                ['done', `Xong (${doneCount})`],
               ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  className={`chip ${statusFilter === key ? 'active' : ''}`}
-                  onClick={() => setStatusFilter(key)}
-                >
+                <button key={key} className={`chip ${statusFilter === key ? 'active' : ''}`} onClick={() => setStatusFilter(key)}>
                   {label}
                 </button>
               ))}
             </div>
 
             <div className="toolbar">
-              <button
-                className={`chip ${selectedProjectFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setSelectedProjectFilter('all')}
-              >
+              <button className={`chip ${selectedProjectFilter === 'all' ? 'active' : ''}`} onClick={() => setSelectedProjectFilter('all')}>
                 Mọi dự án
               </button>
               {activeProjects.map((p) => (
-                <button
-                  key={p.id}
-                  className={`chip ${selectedProjectFilter === p.id ? 'active' : ''}`}
-                  onClick={() => setSelectedProjectFilter(p.id)}
-                >
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      width: 8,
-                      height: 8,
-                      borderRadius: '50%',
-                      background: p.color,
-                      marginRight: 6,
-                    }}
-                  />
+                <button key={p.id} className={`chip ${selectedProjectFilter === p.id ? 'active' : ''}`} onClick={() => setSelectedProjectFilter(p.id)}>
+                  <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: p.color, marginRight: 6 }} />
                   {p.name}
                 </button>
               ))}
+              {allTags.length > 0 && (
+                <>
+                  <span style={{ color: 'var(--muted)', fontSize: 12 }}>| Thẻ:</span>
+                  <button className={`chip ${selectedTagFilter === 'all' ? 'active' : ''}`} onClick={() => setSelectedTagFilter('all')}>
+                    Tất cả
+                  </button>
+                  {allTags.map((tg) => (
+                    <button key={tg} className={`chip ${selectedTagFilter === tg ? 'active' : ''}`} onClick={() => setSelectedTagFilter(tg)}>
+                      {tg}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
 
-            <div className="card">
-              <div className="task-list">
-                {filteredTasks.length === 0 ? (
-                  <p style={{ color: 'var(--muted)' }}>Không có công việc nào phù hợp bộ lọc.</p>
-                ) : (
-                  filteredTasks.map(renderTaskRow)
-                )}
+            {taskViewMode === 'list' && (
+              <div className="card">
+                <div className="task-list">
+                  {filteredTasks.length === 0 ? (
+                    <p style={{ color: 'var(--muted)' }}>Không có công việc nào khớp bộ lọc.</p>
+                  ) : (
+                    filteredTasks.map(renderTaskRow)
+                  )}
+                </div>
               </div>
-            </div>
+            )}
+
+            {taskViewMode === 'kanban' && (
+              <KanbanBoardView
+                tasks={filteredTasks}
+                projectMap={projectMap}
+                onMoveStatus={(id, status) => handleUpdateTask(id, { status })}
+                onEditTask={openTaskEditor}
+                onStartFocus={setFocusTask}
+              />
+            )}
+
+            {taskViewMode === 'eisenhower' && (
+              <EisenhowerMatrixView
+                tasks={filteredTasks}
+                projectMap={projectMap}
+                onEditTask={openTaskEditor}
+                onToggleDone={(t) => handleUpdateTask(t.id, { status: 'done', progress: 100 })}
+              />
+            )}
+
+            {taskViewMode === 'weekly' && (
+              <WeeklyPlannerView
+                today={today}
+                tasks={filteredTasks}
+                projectMap={projectMap}
+                dailyCapacityMinutes={dailyCap}
+                onEditTask={openTaskEditor}
+              />
+            )}
           </>
         )}
 
@@ -1010,8 +1249,8 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h2>Quản trị dự án & Việc cá nhân</h2>
-                <p>Tạo mới, chỉnh sửa trạng thái/màu sắc, theo dõi tiến độ từng dự án đang tham gia.</p>
+                <h2>Quản trị dự án, Cột mốc & Biên bản họp</h2>
+                <p>Theo dõi tiến độ, quản lý cột mốc bàn giao (Milestones) và lưu biên bản họp theo từng dự án.</p>
               </div>
               <button className="btn btn-primary" onClick={() => openProjectEditor(null)}>
                 <Plus size={16} /> Tạo dự án mới
@@ -1022,44 +1261,32 @@ export function App() {
               {activeProjects.map((proj) => {
                 const tasks = activeTasks.filter((t) => t.projectId === proj.id);
                 const done = tasks.filter((t) => t.status === 'done').length;
-                const avg =
-                  tasks.length === 0
-                    ? 0
-                    : Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length);
+                const avg = tasks.length === 0 ? 0 : Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length);
+                const msCount = (proj.milestones ?? []).length;
+                const mnCount = (proj.meetingNotes ?? []).length;
                 return (
                   <div key={proj.id} className="project-card">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span
-                        style={{
-                          width: 12,
-                          height: 12,
-                          borderRadius: '50%',
-                          background: proj.color,
-                        }}
-                      />
+                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: proj.color }} />
                       <strong style={{ flex: 1 }}>{proj.name}</strong>
                       <span className="tag">{PROJ_STATUS_LABELS[proj.status]}</span>
                     </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                      {proj.description || 'Chưa có mô tả'}
+                    <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{proj.description || 'Chưa có mô tả'}</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <span className="tag">🚩 {msCount} cột mốc</span>
+                      <span className="tag">📝 {mnCount} biên bản họp</span>
                     </div>
                     <div className="progress-bar">
                       <div className="progress-fill" style={{ width: `${avg}%`, background: proj.color }} />
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                      <span style={{ color: 'var(--muted)' }}>
-                        {done}/{tasks.length} xong ({avg}%)
-                      </span>
+                      <span style={{ color: 'var(--muted)' }}>{done}/{tasks.length} xong ({avg}%)</span>
                       <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => {
-                            setSelectedProjectFilter(proj.id);
-                            setStatusFilter('all');
-                            setTab('tasks');
-                          }}
-                        >
-                          Xem việc
+                        <button className="btn btn-sm btn-primary" onClick={() => setDetailProject(proj)}>
+                          Mốc & Họp
+                        </button>
+                        <button className="btn btn-sm" onClick={() => { setSelectedProjectFilter(proj.id); setStatusFilter('all'); setTab('tasks'); }}>
+                          Việc
                         </button>
                         <button className="btn btn-sm" onClick={() => openProjectEditor(proj)}>
                           <Edit3 size={12} />
@@ -1071,9 +1298,7 @@ export function App() {
                               persistWorkspace({
                                 ...workspace,
                                 projects: workspace.projects.map((p) =>
-                                  p.id === proj.id
-                                    ? { ...p, deleted: true, updatedAt: new Date().toISOString() }
-                                    : p
+                                  p.id === proj.id ? { ...p, deleted: true, updatedAt: new Date().toISOString() } : p
                                 ),
                               })
                             }
@@ -1095,17 +1320,14 @@ export function App() {
             <div className="page-header">
               <div>
                 <h2>Chốt ngày & Cập nhật thực trạng ({today})</h2>
-                <p>Rà soát các việc chưa xong, cập nhật tiến độ hoặc dời lịch sang ngày mới, rồi lưu nhật ký.</p>
+                <p>Rà soát việc chưa xong, dời lịch hợp lý và tổng hợp nhật ký cuối ngày.</p>
               </div>
               <button className="btn btn-primary" onClick={handleAutoFillLogFromToday}>
                 Tổng hợp tự động vào nhật ký
               </button>
             </div>
-
             <div className="card">
-              <div className="card-header">
-                <h3>1. Việc chưa hoàn thành cần xử lý / dời lịch ({pendingForReview.length})</h3>
-              </div>
+              <div className="card-header"><h3>1. Việc chưa hoàn thành ({pendingForReview.length})</h3></div>
               <div className="task-list">
                 {pendingForReview.length === 0 ? (
                   <p style={{ color: '#10b981' }}>Tuyệt vời! Bạn đã xử lý xong toàn bộ đầu việc dự kiến hôm nay.</p>
@@ -1114,35 +1336,14 @@ export function App() {
                 )}
               </div>
             </div>
-
             <div className="card">
               <div className="card-header">
-                <h3>2. Ghi nhật ký làm việc hôm nay ({today}.md)</h3>
-                <button className="btn btn-success" onClick={handleSaveDailyLog}>
-                  Lưu nhật ký
-                </button>
+                <h3>2. Ghi nhật ký hôm nay ({today}.md)</h3>
+                <button className="btn btn-success" onClick={handleSaveDailyLog}>Lưu nhật ký</button>
               </div>
-              <div className="field">
-                <label>Nội dung đã thực hiện</label>
-                <textarea
-                  value={logDraft.doneSection}
-                  onChange={(e) => setLogDraft({ ...logDraft, doneSection: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Thực trạng & Vướng mắc</label>
-                <textarea
-                  value={logDraft.statusSection}
-                  onChange={(e) => setLogDraft({ ...logDraft, statusSection: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Kế hoạch & Lịch ngày mai</label>
-                <textarea
-                  value={logDraft.planSection}
-                  onChange={(e) => setLogDraft({ ...logDraft, planSection: e.target.value })}
-                />
-              </div>
+              <div className="field"><label>Nội dung đã thực hiện</label><textarea value={logDraft.doneSection} onChange={(e) => setLogDraft({ ...logDraft, doneSection: e.target.value })} /></div>
+              <div className="field"><label>Thực trạng & Vướng mắc</label><textarea value={logDraft.statusSection} onChange={(e) => setLogDraft({ ...logDraft, statusSection: e.target.value })} /></div>
+              <div className="field"><label>Kế hoạch & Lịch ngày mai</label><textarea value={logDraft.planSection} onChange={(e) => setLogDraft({ ...logDraft, planSection: e.target.value })} /></div>
             </div>
           </>
         )}
@@ -1151,59 +1352,29 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h2>Nhật ký công việc hàng ngày (Markdown)</h2>
-                <p>Mỗi ngày lưu thành một file <code>WorkHub/daily-logs/YYYY-MM-DD.md</code> trên Google Drive.</p>
+                <h2>Nhật ký công việc hàng ngày</h2>
+                <p>Lưu trữ & đồng bộ theo từng ngày lên Cloud Firestore.</p>
               </div>
-              <button className="btn btn-success" onClick={handleSaveDailyLog}>
-                Lưu file {activeLogDate}.md
-              </button>
+              <button className="btn btn-success" onClick={handleSaveDailyLog}>Lưu file {activeLogDate}.md</button>
             </div>
-
             <div className="logs-split">
               <div className="card">
                 <div className="field">
                   <label>Chọn ngày</label>
-                  <input
-                    type="date"
-                    value={activeLogDate}
-                    onChange={(e) => setActiveLogDate(e.target.value)}
-                  />
+                  <input type="date" value={activeLogDate} onChange={(e) => setActiveLogDate(e.target.value)} />
                 </div>
                 <div className="date-list">
                   {Array.from(new Set([today, ...logDates])).map((d) => (
-                    <button
-                      key={d}
-                      className={`nav-btn ${activeLogDate === d ? 'active' : ''}`}
-                      onClick={() => setActiveLogDate(d)}
-                    >
+                    <button key={d} className={`nav-btn ${activeLogDate === d ? 'active' : ''}`} onClick={() => setActiveLogDate(d)}>
                       {d}
                     </button>
                   ))}
                 </div>
               </div>
-
               <div className="card">
-                <div className="field">
-                  <label>Nội dung đã thực hiện</label>
-                  <textarea
-                    value={logDraft.doneSection}
-                    onChange={(e) => setLogDraft({ ...logDraft, doneSection: e.target.value })}
-                  />
-                </div>
-                <div className="field">
-                  <label>Thực trạng & Vướng mắc</label>
-                  <textarea
-                    value={logDraft.statusSection}
-                    onChange={(e) => setLogDraft({ ...logDraft, statusSection: e.target.value })}
-                  />
-                </div>
-                <div className="field">
-                  <label>Kế hoạch & Lịch ngày mai</label>
-                  <textarea
-                    value={logDraft.planSection}
-                    onChange={(e) => setLogDraft({ ...logDraft, planSection: e.target.value })}
-                  />
-                </div>
+                <div className="field"><label>Nội dung đã thực hiện</label><textarea value={logDraft.doneSection} onChange={(e) => setLogDraft({ ...logDraft, doneSection: e.target.value })} /></div>
+                <div className="field"><label>Thực trạng & Vướng mắc</label><textarea value={logDraft.statusSection} onChange={(e) => setLogDraft({ ...logDraft, statusSection: e.target.value })} /></div>
+                <div className="field"><label>Kế hoạch & Lịch ngày mai</label><textarea value={logDraft.planSection} onChange={(e) => setLogDraft({ ...logDraft, planSection: e.target.value })} /></div>
               </div>
             </div>
           </>
@@ -1213,60 +1384,72 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h2>Thiết lập, Quản trị & Đồng bộ Google Drive</h2>
-                <p>Cấu hình giao diện, thông báo tức thời Windows, đồng bộ Google Drive và sao lưu dữ liệu.</p>
+                <h2>Thiết lập, Quỹ giờ, Thông báo & Google Cloud</h2>
+                <p>Cấu hình nghi thức sáng/tối, quỹ giờ làm việc, Pomodoro và đồng bộ 1 chạm Google Cloud.</p>
               </div>
             </div>
 
             <div className="card">
               <div className="card-header">
-                <h3>
-                  <Bell size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  Thông báo cuối ngày & Giao diện
-                </h3>
-                <button
-                  className="btn btn-warning btn-sm"
-                  onClick={async () => {
-                    await window.workhub.testNotification();
-                    flash('Đã gửi thông báo thử nghiệm lên Windows Notification Center!');
-                  }}
-                >
+                <h3><Bell size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Lịch thông báo, Quỹ giờ & Pomodoro</h3>
+                <button className="btn btn-warning btn-sm" onClick={async () => { await window.workhub.testNotification(); flash('Đã gửi thông báo thử nghiệm lên Windows!'); }}>
                   Gửi thử thông báo ngay
                 </button>
               </div>
               <div className="form-grid">
                 <div className="field">
-                  <label>Giờ nhắc chốt ngày & ghi nhật ký hàng ngày</label>
+                  <label>Giờ nhắc lên kế hoạch sáng</label>
+                  <input
+                    type="time"
+                    value={workspace.settings.morningPlanTime ?? '08:30'}
+                    onChange={(e) =>
+                      persistWorkspace({
+                        ...workspace,
+                        settings: { ...workspace.settings, morningPlanTime: e.target.value, updatedAt: new Date().toISOString() },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Giờ nhắc chốt ngày & ghi nhật ký tối</label>
                   <input
                     type="time"
                     value={workspace.settings.dailyReviewTime}
                     onChange={(e) =>
                       persistWorkspace({
                         ...workspace,
-                        settings: {
-                          ...workspace.settings,
-                          dailyReviewTime: e.target.value,
-                          updatedAt: new Date().toISOString(),
-                        },
+                        settings: { ...workspace.settings, dailyReviewTime: e.target.value, updatedAt: new Date().toISOString() },
                       })
                     }
                   />
                 </div>
                 <div className="field">
-                  <label>Chu kỳ tự động đồng bộ Google Drive (phút)</label>
+                  <label>Quỹ giờ làm việc mỗi ngày (phút, 480 = 8h)</label>
                   <input
                     type="number"
-                    min={1}
-                    max={60}
-                    value={workspace.settings.autoSyncIntervalMinutes}
+                    min={60}
+                    max={960}
+                    step={30}
+                    value={dailyCap}
                     onChange={(e) =>
                       persistWorkspace({
                         ...workspace,
-                        settings: {
-                          ...workspace.settings,
-                          autoSyncIntervalMinutes: Math.max(1, Number(e.target.value) || 5),
-                          updatedAt: new Date().toISOString(),
-                        },
+                        settings: { ...workspace.settings, dailyCapacityMinutes: Math.max(60, Number(e.target.value) || 480), updatedAt: new Date().toISOString() },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Thời lượng 1 phiên Pomodoro (phút)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={90}
+                    value={pomodoroMin}
+                    onChange={(e) =>
+                      persistWorkspace({
+                        ...workspace,
+                        settings: { ...workspace.settings, pomodoroMinutes: Math.max(5, Number(e.target.value) || 25), updatedAt: new Date().toISOString() },
                       })
                     }
                   />
@@ -1279,15 +1462,11 @@ export function App() {
                   onChange={(e) =>
                     persistWorkspace({
                       ...workspace,
-                      settings: {
-                        ...workspace.settings,
-                        dailyReviewEnabled: e.target.checked,
-                        updatedAt: new Date().toISOString(),
-                      },
+                      settings: { ...workspace.settings, dailyReviewEnabled: e.target.checked, updatedAt: new Date().toISOString() },
                     })
                   }
                 />
-                Bật thông báo nhắc tự động cuối ngày trên Windows & Android
+                Bật thông báo nhắc sáng & chốt ngày cuối buổi trên Windows và Android
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13 }}>
                 <input
@@ -1304,35 +1483,22 @@ export function App() {
 
             <div className="card">
               <div className="card-header">
-                <h3>
-                  <Cloud size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  Kết nối Google Cloud (Firebase Auth + Firestore • 1 chạm)
-                </h3>
+                <h3><Cloud size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Kết nối Google Cloud (Firebase Auth + Firestore • 1 chạm)</h3>
                 {driveStatus.connected && (
-                  <button
-                    className="btn btn-danger btn-sm"
-                    onClick={async () => {
-                      const s = await window.workhub.signOutDrive();
-                      setDriveStatus(s);
-                      flash('Đã ngắt kết nối Google Cloud.');
-                    }}
-                  >
+                  <button className="btn btn-danger btn-sm" onClick={async () => { const s = await window.workhub.signOutDrive(); setDriveStatus(s); flash('Đã ngắt kết nối Google Cloud.'); }}>
                     Ngắt kết nối
                   </button>
                 )}
               </div>
-
               {driveStatus.connected ? (
                 <p style={{ fontSize: 13.5, color: '#10b981' }}>
                   Đang đồng bộ với tài khoản <strong>{driveStatus.accountEmail}</strong> (CSDL <code>workhub-db</code>).
-                  {driveStatus.lastSyncedAt && (
-                    <> Lần đồng bộ gần nhất: {new Date(driveStatus.lastSyncedAt).toLocaleString('vi-VN')}</>
-                  )}
+                  {driveStatus.lastSyncedAt && <> Lần đồng bộ gần nhất: {new Date(driveStatus.lastSyncedAt).toLocaleString('vi-VN')}</>}
                 </p>
               ) : (
-                <form onSubmit={handleConnectDrive}>
+                <form onSubmit={handleConnectCloud}>
                   <p style={{ fontSize: 13, color: 'var(--muted)' }}>
-                    Nhấn nút bên dưới để đăng nhập tài khoản Google của bạn — không cần nhập Client ID hay Client Secret. Dữ liệu sẽ tự động đồng bộ hai chiều giữa Windows và Android qua Google Cloud Firestore (gói miễn phí Starter Tier).
+                    Đăng nhập 1 chạm bằng tài khoản Google — tự động đồng bộ hai chiều giữa Windows và Android qua Google Cloud Firestore (miễn phí Starter Tier).
                   </p>
                   <button className="btn btn-primary" type="submit" disabled={authBusy}>
                     {authBusy ? 'Đang mở trình duyệt đăng nhập...' : 'Đăng nhập Google (Google Cloud)'}
@@ -1342,15 +1508,11 @@ export function App() {
             </div>
 
             <div className="card">
-              <div className="card-header">
-                <h3>Sao lưu & Nhập tệp thủ công (Không cần API Key)</h3>
-              </div>
+              <div className="card-header"><h3>Sao lưu & Nhập tệp thủ công (JSON)</h3></div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button className="btn" onClick={handleExportJsonFile}>
-                  <Download size={15} /> Xuất file workspace.json
-                </button>
+                <button className="btn" onClick={handleExportJsonFile}><Download size={15} /> Xuất workspace.json</button>
                 <label className="btn" style={{ cursor: 'pointer' }}>
-                  <Upload size={15} /> Nhập file workspace.json
+                  <Upload size={15} /> Nhập workspace.json
                   <input type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleImportJsonFile} />
                 </label>
               </div>
@@ -1359,35 +1521,50 @@ export function App() {
         )}
       </main>
 
+      {showWeeklyReport && (
+        <WeeklyReviewModal
+          today={today}
+          projects={activeProjects}
+          tasks={activeTasks}
+          onClose={() => setShowWeeklyReport(false)}
+          onFlash={flash}
+        />
+      )}
+
+      {detailProject && (
+        <ProjectDetailModal
+          project={detailProject}
+          today={today}
+          onSaveProject={async (updated) => {
+            await persistWorkspace({
+              ...workspace,
+              projects: workspace.projects.map((p) => (p.id === updated.id ? updated : p)),
+            });
+            setDetailProject(updated);
+            flash('Đã lưu cột mốc / biên bản họp.');
+          }}
+          onClose={() => setDetailProject(null)}
+        />
+      )}
+
       {showTaskModal && (
         <div className="modal-backdrop" onClick={() => setShowTaskModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>
-              {editingTask ? 'Chi tiết & Sửa công việc' : 'Thêm công việc mới'}
-            </h3>
+          <div className="modal" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginTop: 0 }}>{editingTask ? 'Chi tiết & Sửa công việc' : 'Thêm công việc mới'}</h3>
             <form onSubmit={handleSaveTaskModal}>
               <div className="field">
                 <label>Tên công việc</label>
-                <input
-                  required
-                  value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  placeholder="Ví dụ: Gửi báo cáo tiến độ tuần cho PM..."
-                />
+                <input required value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
               </div>
               <div className="form-grid">
                 <div className="field">
-                  <label>Thuộc dự án / Cá nhân</label>
+                  <label>Dự án / Cá nhân</label>
                   <select value={taskProjectId} onChange={(e) => setTaskProjectId(e.target.value)}>
-                    {activeProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
+                    {activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
                 <div className="field">
-                  <label>Mức độ ưu tiên</label>
+                  <label>Ưu tiên</label>
                   <select value={taskPriority} onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}>
                     <option value="urgent">Khẩn cấp</option>
                     <option value="high">Cao</option>
@@ -1405,84 +1582,73 @@ export function App() {
                   </select>
                 </div>
                 <div className="field">
-                  <label>Ngày dự kiến làm</label>
+                  <label>Ma trận Eisenhower</label>
+                  <select value={taskEisenhower} onChange={(e) => setTaskEisenhower(e.target.value as EisenhowerQuadrant)}>
+                    <option value="do_now">1. Làm ngay (Quan trọng & Gấp)</option>
+                    <option value="schedule">2. Lên lịch (Quan trọng)</option>
+                    <option value="delegate">3. Phối hợp / Ủy quyền (Gấp)</option>
+                    <option value="eliminate">4. Để sau</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Ngày làm</label>
                   <input type="date" value={taskScheduledDate} onChange={(e) => setTaskScheduledDate(e.target.value)} />
                 </div>
                 <div className="field">
-                  <label>Hạn chót (tùy chọn)</label>
+                  <label>Hạn chót</label>
                   <input type="date" value={taskDueDate} onChange={(e) => setTaskDueDate(e.target.value)} />
                 </div>
+                <div className="field">
+                  <label>Thời lượng dự kiến (phút)</label>
+                  <input type="number" min={5} step={15} value={taskEstimatedMin} onChange={(e) => setTaskEstimatedMin(Number(e.target.value) || 30)} />
+                </div>
+                <div className="field">
+                  <label>Khung giờ (Time Block)</label>
+                  <input type="time" value={taskTimeBlock} onChange={(e) => setTaskTimeBlock(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Nhắc việc riêng (Ngày & Giờ)</label>
+                  <input type="datetime-local" value={taskReminderAt} onChange={(e) => setTaskReminderAt(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Lặp lại định kỳ</label>
+                  <select value={taskRecurrence} onChange={(e) => setTaskRecurrence(e.target.value as RecurrenceType)}>
+                    <option value="none">Không lặp</option>
+                    <option value="daily">Hàng ngày</option>
+                    <option value="weekly">Hàng tuần</option>
+                    <option value="monthly">Hàng tháng</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>Thẻ ngữ cảnh (cách nhau bằng dấu phẩy, ví dụ: #chờ-khách, #họp)</label>
+                <input value={taskTagsText} onChange={(e) => setTaskTagsText(e.target.value)} placeholder="#chờ-khách, #họp, #gấp" />
+              </div>
+              <div className="field">
+                <label>Liên kết tài liệu / Google Drive / Jira (mỗi dòng 1 link https://...)</label>
+                <textarea value={taskLinksText} onChange={(e) => setTaskLinksText(e.target.value)} style={{ minHeight: 58 }} placeholder="https://docs.google.com/..." />
               </div>
               <div className="field">
                 <label>Ghi chú chi tiết</label>
                 <textarea value={taskNotes} onChange={(e) => setTaskNotes(e.target.value)} />
               </div>
-
               <div className="field">
-                <label>Checklist đầu việc con ({taskSubtasks.filter((s) => s.done).length}/{taskSubtasks.length})</label>
+                <label>Checklist con ({taskSubtasks.filter((s) => s.done).length}/{taskSubtasks.length})</label>
                 {taskSubtasks.map((s) => (
                   <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <input
-                      type="checkbox"
-                      checked={s.done}
-                      onChange={(e) =>
-                        setTaskSubtasks((prev) =>
-                          prev.map((item) => (item.id === s.id ? { ...item, done: e.target.checked } : item))
-                        )
-                      }
-                    />
+                    <input type="checkbox" checked={s.done} onChange={(e) => setTaskSubtasks((prev) => prev.map((x) => (x.id === s.id ? { ...x, done: e.target.checked } : x)))} />
                     <span style={{ flex: 1, fontSize: 13 }}>{s.title}</span>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => setTaskSubtasks((prev) => prev.filter((item) => item.id !== s.id))}
-                    >
-                      ×
-                    </button>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => setTaskSubtasks((prev) => prev.filter((x) => x.id !== s.id))}>×</button>
                   </div>
                 ))}
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    value={newSubtaskTitle}
-                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                    placeholder="Thêm mục checklist con..."
-                    style={{ flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      if (!newSubtaskTitle.trim()) return;
-                      setTaskSubtasks((prev) => [
-                        ...prev,
-                        { id: `sub-${Date.now()}`, title: newSubtaskTitle.trim(), done: false },
-                      ]);
-                      setNewSubtaskTitle('');
-                    }}
-                  >
-                    + Thêm
-                  </button>
+                  <input value={newSubtaskTitle} onChange={(e) => setNewSubtaskTitle(e.target.value)} placeholder="Thêm mục checklist..." style={{ flex: 1 }} />
+                  <button type="button" className="btn btn-sm" onClick={() => { if (!newSubtaskTitle.trim()) return; setTaskSubtasks((prev) => [...prev, { id: `sub-${Date.now()}`, title: newSubtaskTitle.trim(), done: false }]); setNewSubtaskTitle(''); }}>+ Thêm</button>
                 </div>
               </div>
-
-              {editingTask && editingTask.rescheduleHistory.length > 0 && (
-                <div className="field">
-                  <label>Lịch sử dời lịch</label>
-                  {editingTask.rescheduleHistory.map((h, i) => (
-                    <div key={i} style={{ fontSize: 12, color: 'var(--muted)' }}>
-                      • {h.fromDate ?? '?'} → {h.toDate}: {h.reason}
-                    </div>
-                  ))}
-                </div>
-              )}
-
               <div className="modal-actions">
-                <button type="button" className="btn" onClick={() => setShowTaskModal(false)}>
-                  Hủy
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Lưu công việc
-                </button>
+                <button type="button" className="btn" onClick={() => setShowTaskModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary">Lưu công việc</button>
               </div>
             </form>
           </div>
@@ -1494,10 +1660,7 @@ export function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ marginTop: 0 }}>{editingProject ? 'Sửa dự án' : 'Tạo dự án / Nhóm việc mới'}</h3>
             <form onSubmit={handleSaveProjectModal}>
-              <div className="field">
-                <label>Tên dự án</label>
-                <input required value={projName} onChange={(e) => setProjName(e.target.value)} />
-              </div>
+              <div className="field"><label>Tên dự án</label><input required value={projName} onChange={(e) => setProjName(e.target.value)} /></div>
               <div className="form-grid">
                 <div className="field">
                   <label>Phân loại</label>
@@ -1507,7 +1670,7 @@ export function App() {
                   </select>
                 </div>
                 <div className="field">
-                  <label>Trạng thái dự án</label>
+                  <label>Trạng thái</label>
                   <select value={projStatus} onChange={(e) => setProjStatus(e.target.value as ProjectStatus)}>
                     <option value="active">Đang chạy</option>
                     <option value="on_hold">Tạm dừng</option>
@@ -1520,17 +1683,10 @@ export function App() {
                   <input type="color" value={projColor} onChange={(e) => setProjColor(e.target.value)} style={{ height: 38, padding: 2 }} />
                 </div>
               </div>
-              <div className="field">
-                <label>Mô tả ngắn</label>
-                <textarea value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
-              </div>
+              <div className="field"><label>Mô tả ngắn</label><textarea value={projDesc} onChange={(e) => setProjDesc(e.target.value)} /></div>
               <div className="modal-actions">
-                <button type="button" className="btn" onClick={() => setShowProjectModal(false)}>
-                  Hủy
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Lưu dự án
-                </button>
+                <button type="button" className="btn" onClick={() => setShowProjectModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary">Lưu dự án</button>
               </div>
             </form>
           </div>
@@ -1541,26 +1697,14 @@ export function App() {
         <div className="modal-backdrop" onClick={() => setRescheduleTask(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ marginTop: 0 }}>Lên lịch lại công việc</h3>
-            <p style={{ fontSize: 13, color: 'var(--muted)' }}>
-              <strong>{rescheduleTask.title}</strong>
-            </p>
+            <p style={{ fontSize: 13, color: 'var(--muted)' }}><strong>{rescheduleTask.title}</strong></p>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
               <button className="btn btn-sm" onClick={() => setRescheduleDate(addDays(today, 1))}>Ngày mai</button>
               <button className="btn btn-sm" onClick={() => setRescheduleDate(addDays(today, 3))}>+3 ngày</button>
               <button className="btn btn-sm" onClick={() => setRescheduleDate(addDays(today, 7))}>Tuần sau</button>
             </div>
-            <div className="field">
-              <label>Ngày mới</label>
-              <input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>Lý do dời lịch</label>
-              <input
-                value={rescheduleReason}
-                onChange={(e) => setRescheduleReason(e.target.value)}
-                placeholder="Ví dụ: Phát sinh việc ưu tiên cao hơn ở dự án B..."
-              />
-            </div>
+            <div className="field"><label>Ngày mới</label><input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} /></div>
+            <div className="field"><label>Lý do dời lịch</label><input value={rescheduleReason} onChange={(e) => setRescheduleReason(e.target.value)} placeholder="Ví dụ: Phát sinh việc ưu tiên cao hơn..." /></div>
             <div className="modal-actions">
               <button className="btn" onClick={() => setRescheduleTask(null)}>Hủy</button>
               <button className="btn btn-primary" onClick={handleConfirmReschedule}>Xác nhận dời lịch</button>
