@@ -1,6 +1,6 @@
-# Bộ Tài liệu Kỹ thuật Chuẩn — Hệ thống WorkHub v3.0.0
+# Bộ Tài liệu Kỹ thuật Chuẩn — Hệ thống WorkHub v3.1.0
 
-Tài liệu này mô tả toàn diện hệ thống **WorkHub** (Ứng dụng quy hoạch, giám sát, quản lý đa dự án, công việc cá nhân & nhật ký hàng ngày đa nền tảng **Windows Desktop + Android**, đồng bộ thời gian thực qua **Google Cloud Firestore** và sao lưu mở qua **Google Drive**).
+Tài liệu này mô tả toàn diện hệ thống **WorkHub** (Ứng dụng quy hoạch, giám sát, quản lý đa dự án, công việc cá nhân & nhật ký hàng ngày đa nền tảng **Windows Desktop + Android**, thiết kế theo kiến trúc **Cloud-First** lấy **Google Cloud Firestore `workhub-db`** làm nguồn dữ liệu chuẩn duy nhất, kèm bộ nhớ đệm offline và tùy chọn sao lưu mở qua **Google Drive**).
 
 | STT | Tên tài liệu | Chuẩn tham chiếu | Nội dung chính |
 | :--- | :--- | :--- | :--- |

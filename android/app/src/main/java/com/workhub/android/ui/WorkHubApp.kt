@@ -273,18 +273,30 @@ fun WorkHubApp(
         if (cloudSignInTick > 0) {
             driveStatus = cloudSyncManager.getStatus()
             if (driveStatus.connected) {
-                triggerSync(silent = false)
+                triggerSync(silent = true)
+            }
+        }
+    }
+
+    // Cloud-First: pull authoritative state on startup & poll every 15 seconds while active
+    LaunchedEffect(driveStatus.connected) {
+        if (driveStatus.connected) {
+            triggerSync(silent = true)
+            while (true) {
+                kotlinx.coroutines.delay(15_000L)
+                triggerSync(silent = true)
             }
         }
     }
 
     fun saveWorkspace(next: WorkspaceData) {
         val stamped = next.copy(updatedAt = SyncEngine.nowIsoInstant())
-        workspace = repository.writeWorkspace(stamped)
+        workspace = stamped
         DailyReminderScheduler.scheduleTaskReminders(context, stamped.tasks)
         WorkHubWidgetProvider.refreshAll(context)
-        if (driveStatus.connected) {
-            triggerSync(silent = true)
+        scope.launch {
+            val (_, status) = cloudSyncManager.saveWorkspaceCloudFirst(stamped)
+            driveStatus = status
         }
     }
 
@@ -423,6 +435,33 @@ fun WorkHubApp(
                     .padding(padding)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
+                if (!driveStatus.connected) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { activeTab = "settings" }
+                    ) {
+                        Text(
+                            "Chế độ Cloud-First: Chạm để đăng nhập Google Cloud & đồng bộ dữ liệu thời gian thực (hiện đang lưu tạm trên máy).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else if (driveStatus.pendingSync) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = BrandRed.copy(alpha = 0.12f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                    ) {
+                        Text(
+                            "Offline: Có thay đổi tạm trên máy chưa đẩy lên Cloud. Hệ thống sẽ tự đẩy lại khi có mạng.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandRed,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
                 focusTask?.let { ft ->
                     PomodoroFocusBar(
                         task = ft,
@@ -834,10 +873,18 @@ fun WorkHubApp(
                                         OutlinedTextField(value = logDraft.planSection, onValueChange = { logDraft = logDraft.copy(planSection = it) }, label = { Text("Kế hoạch & Lịch ngày mai") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                                         Button(
                                             onClick = {
-                                                logDraft = repository.writeDailyLog(logDraft.copy(date = activeLogDate, updatedAt = SyncEngine.nowIsoInstant(), device = "android"))
-                                                logDates = repository.listDailyLogDates()
-                                                if (driveStatus.connected) triggerSync(silent = true)
-                                                scope.launch { snackbarHostState.showSnackbar("Đã lưu nhật ký $activeLogDate.md!") }
+                                                scope.launch {
+                                                    val (saved, status) = cloudSyncManager.saveDailyLogCloudFirst(
+                                                        logDraft.copy(date = activeLogDate, updatedAt = SyncEngine.nowIsoInstant(), device = "android")
+                                                    )
+                                                    logDraft = saved
+                                                    driveStatus = status
+                                                    logDates = repository.listDailyLogDates()
+                                                    snackbarHostState.showSnackbar(
+                                                        if (status.pendingSync) "Offline: Đã lưu nhật ký tạm $activeLogDate.md!"
+                                                        else "Đã lưu nhật ký $activeLogDate.md lên Cloud!"
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text("Lưu nhật ký ($activeLogDate.md)", maxLines = 1, overflow = TextOverflow.Ellipsis) }

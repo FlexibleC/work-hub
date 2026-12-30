@@ -110,6 +110,7 @@ export interface DriveSyncStatus {
   accountEmail?: string;
   lastSyncedAt?: string;
   syncing: boolean;
+  pendingSync?: boolean;
   error?: string;
   folderName: string;
 }

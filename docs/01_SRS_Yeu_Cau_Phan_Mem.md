@@ -38,7 +38,7 @@
 
 | Mã | Loại | Yêu cầu cụ thể |
 | :--- | :--- | :--- |
-| **NFR-01** | **Offline-First & Độ tin cậy** | Mọi thao tác đọc/ghi dữ liệu thực hiện tức thời trên bộ nhớ cục bộ (`workhub-data/`); ứng dụng hoạt động bình thường khi mất mạng và tự gộp đồng bộ khi có mạng trở lại. |
+| **NFR-01** | **Cloud-First & Độ tin cậy** | **Cloud Firestore (`workhub-db`) là nguồn dữ liệu chuẩn duy nhất (Single Source of Truth)**. Mọi thao tác đọc/ghi ưu tiên trực tiếp trên Cloud (tự làm mới khi mở app, khi focus/resume và mỗi 15 giây). Bộ nhớ cục bộ chỉ đóng vai trò **Read-Through Cache & Offline Fallback Queue** (`pending-sync.flag`) để tự đẩy bù khi có mạng trở lại. |
 | **NFR-02** | **Tính nhất quán đồng bộ (Conflict-Free)** | Sử dụng thuật toán **Last-Write-Wins (LWW)** theo dấu thời gian UTC ISO-8601 ở cấp từng bản ghi (`Project`, `TaskItem`, `DailyLog`) và gộp tập hợp lịch sử dời lịch, không làm mất dữ liệu khi sửa song song. |
 | **NFR-03** | **Bảo mật & Quyền riêng tư** | Toàn bộ dữ liệu Firestore được bảo vệ bởi Firebase Auth (`request.auth != null`) và quy tắc sở hữu nghiêm ngặt `request.auth.uid == userId`, kiểm tra schema và giới hạn kích thước document chống DoS. |
 | **NFR-04** | **Trải nghiệm giao diện (UI/UX)** | Hỗ trợ **Light Mode** mặc định và **Dark Mode**; giao diện Android sử dụng `FlowRow` và `IntrinsicSize.Min` tránh vỡ/ép chữ trên màn hình nhỏ (`360dp`). |

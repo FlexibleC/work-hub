@@ -25,6 +25,7 @@ export class FirebaseCloudSync {
       accountEmail: session?.email,
       lastSyncedAt: this.lastSyncedAt,
       syncing: this.syncing,
+      pendingSync: this.storage.hasPendingSync(),
       error: this.lastError,
       folderName: `${PROJECT_ID}/${DATABASE_ID}`,
     };
@@ -32,6 +33,7 @@ export class FirebaseCloudSync {
 
   signOut(): DriveSyncStatus {
     this.storage.clearCloudSession();
+    this.storage.setPendingSync(false);
     this.lastError = undefined;
     return this.getStatus();
   }
@@ -107,89 +109,6 @@ export class FirebaseCloudSync {
     });
   }
 
-  private buildLoginHtml(): string {
-    return `<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <title>WorkHub — Đăng nhập Google Cloud</title>
-  <style>
-    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f4f6fa; color: #0f172a; display: grid; place-items: center; min-height: 100vh; margin: 0; }
-    .card { background: #fff; border-radius: 16px; padding: 32px; max-width: 420px; width: 92%; box-shadow: 0 8px 28px rgba(15,23,42,0.08); text-align: center; }
-    button { margin-top: 16px; width: 100%; background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 13px 16px; font-size: 15px; font-weight: 600; cursor: pointer; }
-    .ok { color: #10b981; font-weight: 700; }
-    .err { color: #ef4444; font-size: 13px; margin-top: 10px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>WorkHub • Google Cloud</h2>
-    <p id="status">Đang kiểm tra phiên đăng nhập Google...</p>
-    <button id="loginBtn" style="display:none">Đăng nhập bằng tài khoản Google</button>
-    <div id="err" class="err"></div>
-  </div>
-  <script type="module">
-    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-    import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-
-    const app = initializeApp({
-      apiKey: '${API_KEY}',
-      authDomain: '${AUTH_DOMAIN}',
-      projectId: '${PROJECT_ID}',
-      appId: '${APP_ID}'
-    });
-    const auth = getAuth(app);
-    const provider = new GoogleAuthProvider();
-    const statusEl = document.getElementById('status');
-    const btn = document.getElementById('loginBtn');
-    const errEl = document.getElementById('err');
-
-    async function finishSignIn(user) {
-      statusEl.textContent = 'Đang đồng bộ phiên về ứng dụng WorkHub...';
-      const idToken = await user.getIdToken(true);
-      await fetch('/done', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid: user.uid,
-          email: user.email || '',
-          idToken,
-          refreshToken: user.refreshToken || ''
-        })
-      });
-      statusEl.innerHTML = '<span class="ok">Đăng nhập thành công (' + (user.email || '') + ')!</span><br/><br/>Bạn có thể đóng tab này và quay lại ứng dụng WorkHub.';
-      btn.style.display = 'none';
-    }
-
-    btn.onclick = () => {
-      errEl.textContent = '';
-      statusEl.textContent = 'Đang chuyển sang trang đăng nhập Google...';
-      signInWithRedirect(auth, provider);
-    };
-
-    try {
-      const res = await getRedirectResult(auth);
-      if (res && res.user) {
-        await finishSignIn(res.user);
-      } else {
-        onAuthStateChanged(auth, async (user) => {
-          if (user) {
-            await finishSignIn(user);
-          } else {
-            statusEl.textContent = 'Nhấn nút bên dưới để đăng nhập Google và đồng bộ thời gian thực với Google Cloud Firestore.';
-            btn.style.display = 'block';
-          }
-        });
-      }
-    } catch (e) {
-      errEl.textContent = e.message || String(e);
-      btn.style.display = 'block';
-    }
-  </script>
-</body>
-</html>`;
-  }
-
   private async getValidSession(): Promise<CloudAuthSession> {
     const current = this.storage.readCloudSession();
     if (!current) throw new Error('Chưa đăng nhập Google Cloud.');
@@ -221,6 +140,50 @@ export class FirebaseCloudSync {
     return updated;
   }
 
+  async saveWorkspaceCloudFirst(
+    ws: WorkspaceData
+  ): Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }> {
+    this.storage.writeWorkspace(ws);
+    if (!this.storage.readCloudSession()) {
+      return { workspace: ws, status: this.getStatus() };
+    }
+    try {
+      const session = await this.getValidSession();
+      const wsUrl = `${FIRESTORE_BASE}/users/${session.uid}/workspaces/main`;
+      await this.writeWorkspaceDoc(wsUrl, session.idToken, session.uid, ws);
+      this.storage.setPendingSync(false);
+      this.lastSyncedAt = new Date().toISOString();
+      this.lastError = undefined;
+    } catch (err) {
+      this.storage.setPendingSync(true);
+      this.lastError = err instanceof Error ? err.message : String(err);
+    }
+    return { workspace: ws, status: this.getStatus() };
+  }
+
+  async saveDailyLogCloudFirst(log: DailyLog): Promise<{ log: DailyLog; status: DriveSyncStatus }> {
+    const saved = this.storage.writeDailyLog(log);
+    if (!this.storage.readCloudSession()) {
+      return { log: saved, status: this.getStatus() };
+    }
+    try {
+      const session = await this.getValidSession();
+      await this.writeDailyLogDoc(
+        `${FIRESTORE_BASE}/users/${session.uid}/daily_logs/${saved.date}`,
+        session.idToken,
+        session.uid,
+        saved
+      );
+      this.storage.setPendingSync(false);
+      this.lastSyncedAt = new Date().toISOString();
+      this.lastError = undefined;
+    } catch (err) {
+      this.storage.setPendingSync(true);
+      this.lastError = err instanceof Error ? err.message : String(err);
+    }
+    return { log: saved, status: this.getStatus() };
+  }
+
   async syncNow(): Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }> {
     if (this.syncing) {
       return { workspace: this.storage.readWorkspace(), status: this.getStatus() };
@@ -232,15 +195,23 @@ export class FirebaseCloudSync {
       const session = await this.getValidSession();
       const { uid, idToken } = session;
 
-      // 1. Sync workspace doc
       const wsUrl = `${FIRESTORE_BASE}/users/${uid}/workspaces/main`;
       const localWs = this.storage.readWorkspace();
       const remoteWs = await this.fetchWorkspaceDoc(wsUrl, idToken);
-      const mergedWs = remoteWs ? mergeWorkspaces(localWs, remoteWs) : localWs;
-      this.storage.writeWorkspace(mergedWs);
-      await this.writeWorkspaceDoc(wsUrl, idToken, uid, mergedWs);
+      const hasPending = this.storage.hasPendingSync();
 
-      // 2. Sync daily logs collection
+      const authoritativeWs =
+        remoteWs == null
+          ? localWs
+          : hasPending
+          ? mergeWorkspaces(localWs, remoteWs)
+          : remoteWs;
+
+      this.storage.writeWorkspace(authoritativeWs);
+      if (remoteWs == null || hasPending) {
+        await this.writeWorkspaceDoc(wsUrl, idToken, uid, authoritativeWs);
+      }
+
       const logsUrl = `${FIRESTORE_BASE}/users/${uid}/daily_logs?pageSize=200`;
       const remoteLogs = await this.fetchDailyLogDocs(logsUrl, idToken);
       const remoteByDate = new Map<string, DailyLog>(remoteLogs.map((l) => [l.date, l]));
@@ -252,10 +223,12 @@ export class FirebaseCloudSync {
       for (const date of allDates) {
         const localLog = this.storage.readDailyLog(date);
         const remoteLog = remoteByDate.get(date) ?? null;
-        const winner = mergeDailyLogs(localLog, remoteLog);
+        const winner = hasPending
+          ? mergeDailyLogs(localLog, remoteLog)
+          : remoteLog ?? localLog;
         if (!winner) continue;
         this.storage.writeDailyLog(winner);
-        if (!remoteLog || winner.updatedAt !== remoteLog.updatedAt) {
+        if (!remoteLog || (hasPending && winner.updatedAt !== remoteLog.updatedAt)) {
           await this.writeDailyLogDoc(
             `${FIRESTORE_BASE}/users/${uid}/daily_logs/${date}`,
             idToken,
@@ -265,8 +238,9 @@ export class FirebaseCloudSync {
         }
       }
 
+      this.storage.setPendingSync(false);
       this.lastSyncedAt = new Date().toISOString();
-      return { workspace: mergedWs, status: this.getStatus() };
+      return { workspace: authoritativeWs, status: this.getStatus() };
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
       return { workspace: this.storage.readWorkspace(), status: this.getStatus() };

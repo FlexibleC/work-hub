@@ -23,6 +23,17 @@ class LocalRepository(context: Context) {
     private val oauthConfigFile = File(rootDir, "oauth-config.json")
     private val tokensFile = File(rootDir, "oauth-tokens.json")
     private val cloudSessionFile = File(rootDir, "cloud-session.json")
+    private val pendingSyncFile = File(rootDir, "pending-sync.flag")
+
+    fun hasPendingSync(): Boolean = pendingSyncFile.exists()
+
+    fun setPendingSync(pending: Boolean) {
+        if (pending) {
+            pendingSyncFile.writeText(SyncEngine.nowIsoInstant(), Charsets.UTF_8)
+        } else if (pendingSyncFile.exists()) {
+            pendingSyncFile.delete()
+        }
+    }
 
     fun readWorkspace(): WorkspaceData {
         if (!workspaceFile.exists()) {

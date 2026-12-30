@@ -132,5 +132,6 @@ data class DriveSyncStatus(
     val accountEmail: String? = null,
     val lastSyncedAt: String? = null,
     val syncing: Boolean = false,
+    val pendingSync: Boolean = false,
     val error: String? = null
 )

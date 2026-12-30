@@ -29,6 +29,7 @@ export class LocalStorage {
   private readonly oauthConfigPath: string;
   private readonly tokenPath: string;
   private readonly cloudSessionPath: string;
+  private readonly pendingSyncPath: string;
 
   constructor(baseDir: string) {
     this.rootDir = path.join(baseDir, 'workhub-data');
@@ -37,6 +38,7 @@ export class LocalStorage {
     this.oauthConfigPath = path.join(this.rootDir, 'oauth-config.json');
     this.tokenPath = path.join(this.rootDir, 'oauth-tokens.json');
     this.cloudSessionPath = path.join(this.rootDir, 'cloud-session.json');
+    this.pendingSyncPath = path.join(this.rootDir, 'pending-sync.flag');
     fs.mkdirSync(this.logsDir, { recursive: true });
   }
 
@@ -119,6 +121,18 @@ export class LocalStorage {
   clearCloudSession(): void {
     if (fs.existsSync(this.cloudSessionPath)) {
       fs.unlinkSync(this.cloudSessionPath);
+    }
+  }
+
+  hasPendingSync(): boolean {
+    return fs.existsSync(this.pendingSyncPath);
+  }
+
+  setPendingSync(pending: boolean): void {
+    if (pending) {
+      fs.writeFileSync(this.pendingSyncPath, new Date().toISOString(), 'utf-8');
+    } else if (fs.existsSync(this.pendingSyncPath)) {
+      fs.unlinkSync(this.pendingSyncPath);
     }
   }
 }

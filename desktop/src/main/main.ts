@@ -82,6 +82,10 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
+  mainWindow.on('focus', () => {
+    triggerBackgroundSync();
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -92,13 +96,12 @@ function createWindow(): void {
 
 function setupAutoSync(): void {
   if (syncTimer) clearInterval(syncTimer);
-  const ws = storage.readWorkspace();
-  const minutes = Math.max(1, ws.settings.autoSyncIntervalMinutes || 2);
+  // Cloud-First real-time polling every 15 seconds while connected
   syncTimer = setInterval(async () => {
     if (!cloudSync.getStatus().connected) return;
     const res = await cloudSync.syncNow();
     mainWindow?.webContents.send('workhub:synced', res);
-  }, minutes * 60_000);
+  }, 15_000);
 }
 
 function triggerBackgroundSync(): void {
@@ -109,32 +112,41 @@ function triggerBackgroundSync(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle('workspace:get', () => storage.readWorkspace());
+  ipcMain.handle('workspace:get', async () => {
+    if (cloudSync.getStatus().connected) {
+      const res = await cloudSync.syncNow();
+      mainWindow?.webContents.send('workhub:synced', res);
+      return res.workspace;
+    }
+    return storage.readWorkspace();
+  });
 
-  ipcMain.handle('workspace:save', (_e, data: WorkspaceData) => {
+  ipcMain.handle('workspace:save', async (_e, data: WorkspaceData) => {
     const updated: WorkspaceData = {
       ...data,
       schemaVersion: 1,
       updatedAt: new Date().toISOString(),
     };
-    storage.writeWorkspace(updated);
-    setupAutoSync();
-    triggerBackgroundSync();
-    return updated;
+    const res = await cloudSync.saveWorkspaceCloudFirst(updated);
+    mainWindow?.webContents.send('workhub:synced', res);
+    return res.workspace;
   });
 
   ipcMain.handle('logs:listDates', () => storage.listDailyLogDates());
 
   ipcMain.handle('logs:get', (_e, date: string) => storage.readDailyLog(date));
 
-  ipcMain.handle('logs:save', (_e, log: DailyLog) => {
-    const saved = storage.writeDailyLog({
+  ipcMain.handle('logs:save', async (_e, log: DailyLog) => {
+    const res = await cloudSync.saveDailyLogCloudFirst({
       ...log,
       updatedAt: new Date().toISOString(),
       device: 'windows-desktop',
     });
-    triggerBackgroundSync();
-    return saved;
+    mainWindow?.webContents.send('workhub:synced', {
+      workspace: storage.readWorkspace(),
+      status: res.status,
+    });
+    return res.log;
   });
 
   ipcMain.handle('drive:status', () => cloudSync.getStatus());
@@ -174,6 +186,7 @@ app.whenReady().then(() => {
   createTray();
   scheduler.start();
   setupAutoSync();
+  triggerBackgroundSync();
 
   app.on('activate', () => showWindowAndNavigate());
 });

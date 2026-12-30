@@ -944,11 +944,13 @@ export function App() {
             {isDark ? 'Chuyển sang Nền sáng' : 'Chuyển sang Nền tối'}
           </button>
           <div className="sync-pill">
-            <span className={`dot ${driveStatus.error ? 'error' : driveStatus.connected ? 'online' : ''}`} />
+            <span className={`dot ${driveStatus.error || driveStatus.pendingSync ? 'error' : driveStatus.connected ? 'online' : ''}`} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {driveStatus.connected
-                ? driveStatus.accountEmail || 'Đã nối Google Cloud'
-                : 'Chưa nối Google Cloud'}
+                ? driveStatus.pendingSync
+                  ? 'Offline • Chờ đẩy Cloud'
+                  : driveStatus.accountEmail || 'Cloud-First • Đã đồng bộ'
+                : 'Chưa kết nối Cloud'}
             </span>
           </div>
           <button
@@ -958,12 +960,27 @@ export function App() {
             disabled={!driveStatus.connected || driveStatus.syncing}
           >
             <RefreshCw size={15} />
-            {driveStatus.syncing ? 'Đang đồng bộ...' : 'Đồng bộ Cloud ngay'}
+            {driveStatus.syncing ? 'Đang tải từ Cloud...' : 'Làm mới từ Cloud'}
           </button>
         </div>
       </aside>
 
       <main className="main">
+        {!driveStatus.connected && (
+          <div className="banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <span>
+              <strong>Chế độ Cloud-First:</strong> Đăng nhập Google Cloud để lưu & đồng bộ dữ liệu trực tiếp trên Cloud Firestore (dữ liệu hiện tại chỉ nằm ở bộ nhớ đệm tạm).
+            </span>
+            <button className="btn btn-primary btn-sm" onClick={() => setTab('settings')}>
+              Đăng nhập ngay
+            </button>
+          </div>
+        )}
+        {driveStatus.pendingSync && driveStatus.connected && (
+          <div className="banner error">
+            Đang ở chế độ Offline — có thay đổi tạm trong bộ nhớ đệm chưa đẩy được lên Cloud. Hệ thống sẽ tự đẩy lại khi có mạng.
+          </div>
+        )}
         {focusTask && (
           <FocusTimerBar
             task={focusTask}

@@ -6,7 +6,7 @@
 
 ## 1. Kiến trúc Tổng thể
 
-WorkHub áp dụng kiến trúc **Offline-First Client-Cloud Hybrid**: hai ứng dụng native độc lập trên **Windows** và **Android** lưu trữ dữ liệu cục bộ để phản hồi tức thì và gửi thông báo hệ thống không phụ thuộc mạng, đồng thời đồng bộ hai chiều qua **Google Cloud Firestore (`workhub-db`)** và hỗ trợ sao lưu tệp JSON/Markdown qua **Google Drive**.
+WorkHub áp dụng kiến trúc **Cloud-First (Cloud as Single Source of Truth)**: **Google Cloud Firestore (`workhub-db`)** là kho dữ liệu chuẩn trung tâm cho cả **Windows** và **Android**. Mọi thao tác đọc (khởi động, `focus`/`onResume`, polling 15 giây) và ghi (tạo/sửa/xóa dự án, công việc, nhật ký) đều ưu tiên thực hiện trực tiếp lên Cloud Firestore; bộ nhớ cục bộ (`workhub-data/`) chỉ đóng vai trò **Read-Through Cache** và **Offline Fallback Queue** (`pending-sync.flag`) khi tạm thời mất kết nối mạng.
 
 ```mermaid
 flowchart LR
@@ -93,8 +93,8 @@ sequenceDiagram
 
 ---
 
-## 4. Chiến lược Đồng bộ & Chống Xung đột
-1. **Gộp cấp bản ghi (Record-Level LWW):** Thay vì ghi đè toàn bộ tệp `workspace.json`, `SyncEngine` so sánh từng `Project` và `TaskItem` theo trường `id` và giữ bản có `updatedAt` mới hơn.
-2. **Xóa mềm (Tombstone):** Khi xóa dự án hoặc công việc, trường `deleted` được đặt thành `true` và cập nhật `updatedAt` để truyền trạng thái xóa sang thiết bị còn lại.
-3. **Gộp lịch sử dời lịch:** `rescheduleHistory` của cả hai thiết bị được hợp nhất thành tập hợp duy nhất theo khóa `(at, fromDate, toDate)`.
+## 4. Chiến lược Đồng bộ Cloud-First & Chống Xung đột
+1. **Cloud-First Read (Cloud làm chuẩn):** Khi khởi động app, quay lại foreground (`focus`/`onResume`), hoặc theo chu kỳ **15 giây**, app kéo trạng thái mới nhất từ Firestore `workhub-db` làm nguồn chuẩn. Nếu không có cờ `pending-sync.flag`, bản trên Cloud luôn được ưu tiên tuyệt đối.
+2. **Cloud-First Write & Offline Fallback Queue:** Mọi thao tác lưu (`saveWorkspaceCloudFirst`, `saveDailyLogCloudFirst`) gửi trực tiếp lên Firestore REST API trước. Nếu mất mạng, app ghi tạm vào bộ nhớ đệm cục bộ, bật `pending-sync.flag` và hiển thị cảnh báo Offline trên UI; ngay khi có mạng trở lại, app gộp LWW và đẩy bù lên Cloud.
+3. **Gộp cấp bản ghi (Record-Level LWW) & Xóa mềm (Tombstone):** Khi có xung đột offline, `SyncEngine` so sánh từng `Project` / `TaskItem` theo `updatedAt`, hợp nhất `rescheduleHistory` theo tập hợp duy nhất `(at, fromDate, toDate)`, và dùng `deleted: true` để đồng bộ trạng thái xóa.
 4. **Tự động làm mới Token:** Trước mỗi lần gọi Firestore REST API, nếu `idToken` hết hạn (55 phút), client tự động gọi `https://securetoken.googleapis.com/v1/token` bằng `refreshToken` để lấy `idToken` mới.

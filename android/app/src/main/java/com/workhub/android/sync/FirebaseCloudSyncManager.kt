@@ -66,12 +66,14 @@ class FirebaseCloudSyncManager(
         val session = repository.readCloudSession()
         return DriveSyncStatus(
             connected = session != null && session.idToken.isNotBlank(),
-            accountEmail = session?.email
+            accountEmail = session?.email,
+            pendingSync = repository.hasPendingSync()
         )
     }
 
     fun signOut(): DriveSyncStatus {
         repository.clearCloudSession()
+        repository.setPendingSync(false)
         return DriveSyncStatus(connected = false)
     }
 
@@ -115,7 +117,7 @@ class FirebaseCloudSyncManager(
                     expiryDateMillis = System.currentTimeMillis() + 55 * 60_000L
                 )
             )
-            DriveSyncStatus(connected = true, accountEmail = email)
+            DriveSyncStatus(connected = true, accountEmail = email, pendingSync = repository.hasPendingSync())
         }.getOrElse { e ->
             DriveSyncStatus(connected = false, error = "Lỗi xác thực Google: ${e.message}")
         }
@@ -149,6 +151,62 @@ class FirebaseCloudSyncManager(
         return updated
     }
 
+    suspend fun saveWorkspaceCloudFirst(ws: WorkspaceData): Pair<WorkspaceData, DriveSyncStatus> =
+        withContext(Dispatchers.IO) {
+            repository.writeWorkspace(ws)
+            val existing = repository.readCloudSession() ?: return@withContext ws to getStatus()
+            try {
+                val session = getValidSession()
+                val wsUrl = "$FIRESTORE_BASE/users/${session.uid}/workspaces/main"
+                writeWorkspaceDoc(wsUrl, session.idToken, session.uid, ws)
+                repository.setPendingSync(false)
+                ws to DriveSyncStatus(
+                    connected = true,
+                    accountEmail = session.email,
+                    lastSyncedAt = SyncEngine.nowIsoInstant(),
+                    pendingSync = false
+                )
+            } catch (e: Exception) {
+                repository.setPendingSync(true)
+                ws to DriveSyncStatus(
+                    connected = true,
+                    accountEmail = existing.email,
+                    pendingSync = true,
+                    error = e.message ?: "Offline — đã lưu tạm vào bộ nhớ đệm"
+                )
+            }
+        }
+
+    suspend fun saveDailyLogCloudFirst(log: DailyLog): Pair<DailyLog, DriveSyncStatus> =
+        withContext(Dispatchers.IO) {
+            val saved = repository.writeDailyLog(log)
+            val existing = repository.readCloudSession() ?: return@withContext saved to getStatus()
+            try {
+                val session = getValidSession()
+                writeDailyLogDoc(
+                    "$FIRESTORE_BASE/users/${session.uid}/daily_logs/${saved.date}",
+                    session.idToken,
+                    session.uid,
+                    saved
+                )
+                repository.setPendingSync(false)
+                saved to DriveSyncStatus(
+                    connected = true,
+                    accountEmail = session.email,
+                    lastSyncedAt = SyncEngine.nowIsoInstant(),
+                    pendingSync = false
+                )
+            } catch (e: Exception) {
+                repository.setPendingSync(true)
+                saved to DriveSyncStatus(
+                    connected = true,
+                    accountEmail = existing.email,
+                    pendingSync = true,
+                    error = e.message ?: "Offline — đã lưu nhật ký tạm"
+                )
+            }
+        }
+
     suspend fun syncNow(): Pair<WorkspaceData, DriveSyncStatus> = withContext(Dispatchers.IO) {
         val existing = repository.readCloudSession()
         if (existing == null) {
@@ -161,16 +219,22 @@ class FirebaseCloudSyncManager(
             val session = getValidSession()
             val uid = session.uid
             val token = session.idToken
+            val hasPending = repository.hasPendingSync()
 
-            // 1. Sync workspace document: users/{uid}/workspaces/main
+            // Cloud-First: Cloud Firestore is Single Source of Truth unless offline pending changes exist
             val wsUrl = "$FIRESTORE_BASE/users/$uid/workspaces/main"
             val localWs = repository.readWorkspace()
             val remoteWs = fetchWorkspaceDoc(wsUrl, token)
-            val mergedWs = if (remoteWs != null) SyncEngine.mergeWorkspaces(localWs, remoteWs) else localWs
-            repository.writeWorkspace(mergedWs)
-            writeWorkspaceDoc(wsUrl, token, uid, mergedWs)
+            val authoritativeWs = when {
+                remoteWs == null -> localWs
+                hasPending -> SyncEngine.mergeWorkspaces(localWs, remoteWs)
+                else -> remoteWs
+            }
+            repository.writeWorkspace(authoritativeWs)
+            if (remoteWs == null || hasPending) {
+                writeWorkspaceDoc(wsUrl, token, uid, authoritativeWs)
+            }
 
-            // 2. Sync daily logs collection: users/{uid}/daily_logs/{date}
             val logsUrl = "$FIRESTORE_BASE/users/$uid/daily_logs?pageSize=200"
             val remoteLogs = fetchDailyLogDocs(logsUrl, token).associateBy { it.date }
             val allDates = (repository.listDailyLogDates() + remoteLogs.keys).toSet()
@@ -178,18 +242,24 @@ class FirebaseCloudSyncManager(
             for (date in allDates) {
                 val localLog = repository.readDailyLog(date)
                 val remoteLog = remoteLogs[date]
-                val winner = SyncEngine.mergeDailyLogs(localLog, remoteLog) ?: continue
+                val winner = if (hasPending) {
+                    SyncEngine.mergeDailyLogs(localLog, remoteLog)
+                } else {
+                    remoteLog ?: localLog
+                } ?: continue
                 repository.writeDailyLog(winner)
-                if (remoteLog == null || winner.updatedAt != remoteLog.updatedAt) {
+                if (remoteLog == null || (hasPending && winner.updatedAt != remoteLog.updatedAt)) {
                     writeDailyLogDoc("$FIRESTORE_BASE/users/$uid/daily_logs/$date", token, uid, winner)
                 }
             }
 
-            mergedWs to DriveSyncStatus(
+            repository.setPendingSync(false)
+            authoritativeWs to DriveSyncStatus(
                 connected = true,
                 accountEmail = session.email,
                 lastSyncedAt = SyncEngine.nowIsoInstant(),
                 syncing = false,
+                pendingSync = false,
                 error = null
             )
         } catch (e: Exception) {
@@ -197,6 +267,7 @@ class FirebaseCloudSyncManager(
                 connected = true,
                 accountEmail = existing.email,
                 syncing = false,
+                pendingSync = repository.hasPendingSync(),
                 error = e.message ?: "Lỗi đồng bộ Google Cloud Firestore"
             )
         }
