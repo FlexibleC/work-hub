@@ -48,14 +48,43 @@ export class FirebaseCloudSync {
   private waitForBrowserSignIn(): Promise<CloudAuthSession> {
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
-        const urlPath = (req.url ?? '/').split('?')[0];
+        const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const urlPath = parsedUrl.pathname;
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
         if (req.method === 'OPTIONS') {
           res.writeHead(204);
           res.end();
+          return;
+        }
+
+        if (req.method === 'GET' && urlPath === '/callback') {
+          const uid = parsedUrl.searchParams.get('uid') ?? '';
+          const email = parsedUrl.searchParams.get('email') ?? undefined;
+          const idToken = parsedUrl.searchParams.get('idToken') ?? '';
+          const refreshToken = parsedUrl.searchParams.get('refreshToken') ?? '';
+          if (!uid || !idToken) {
+            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h3>Thiếu thông tin xác thực từ Google. Vui lòng thử lại.</h3>');
+            server.close();
+            reject(new Error('Thiếu thông tin xác thực từ Google.'));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(
+            `<!doctype html><html lang="vi"><body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;background:#f4f6fa;color:#0f172a"><div style="background:#fff;padding:28px 32px;border-radius:16px;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.08)"><h2 style="color:#059669;margin-top:0">Đăng nhập WorkHub thành công!</h2><p>Tài khoản: <strong>${email ?? ''}</strong></p><p>Bạn có thể đóng tab này và quay lại ứng dụng WorkHub trên Windows.</p></div></body></html>`
+          );
+          server.close();
+          resolve({
+            uid,
+            email,
+            idToken,
+            refreshToken,
+            expiryDate: Date.now() + 55 * 60_000,
+          });
           return;
         }
 
@@ -143,14 +172,21 @@ export class FirebaseCloudSync {
   async saveWorkspaceCloudFirst(
     ws: WorkspaceData
   ): Promise<{ workspace: WorkspaceData; status: DriveSyncStatus }> {
-    this.storage.writeWorkspace(ws);
+    const stamped: WorkspaceData = {
+      ...ws,
+      schemaVersion: 1,
+      updatedAt: ws.updatedAt || new Date().toISOString(),
+    };
+    this.storage.writeWorkspace(stamped);
+    // Mark pending BEFORE network write so concurrent 15s polling cannot overwrite unsynced edits
+    this.storage.setPendingSync(true);
     if (!this.storage.readCloudSession()) {
-      return { workspace: ws, status: this.getStatus() };
+      return { workspace: stamped, status: this.getStatus() };
     }
     try {
       const session = await this.getValidSession();
       const wsUrl = `${FIRESTORE_BASE}/users/${session.uid}/workspaces/main`;
-      await this.writeWorkspaceDoc(wsUrl, session.idToken, session.uid, ws);
+      await this.writeWorkspaceDoc(wsUrl, session.idToken, session.uid, stamped);
       this.storage.setPendingSync(false);
       this.lastSyncedAt = new Date().toISOString();
       this.lastError = undefined;
@@ -158,11 +194,15 @@ export class FirebaseCloudSync {
       this.storage.setPendingSync(true);
       this.lastError = err instanceof Error ? err.message : String(err);
     }
-    return { workspace: ws, status: this.getStatus() };
+    return { workspace: stamped, status: this.getStatus() };
   }
 
   async saveDailyLogCloudFirst(log: DailyLog): Promise<{ log: DailyLog; status: DriveSyncStatus }> {
-    const saved = this.storage.writeDailyLog(log);
+    const saved = this.storage.writeDailyLog({
+      ...log,
+      updatedAt: log.updatedAt || new Date().toISOString(),
+    });
+    this.storage.setPendingSync(true);
     if (!this.storage.readCloudSession()) {
       return { log: saved, status: this.getStatus() };
     }
@@ -199,16 +239,19 @@ export class FirebaseCloudSync {
       const localWs = this.storage.readWorkspace();
       const remoteWs = await this.fetchWorkspaceDoc(wsUrl, idToken);
       const hasPending = this.storage.hasPendingSync();
+      const localNewer =
+        remoteWs != null && Date.parse(localWs.updatedAt || '') > Date.parse(remoteWs.updatedAt || '');
 
+      const shouldMergeAndPush = remoteWs == null || hasPending || localNewer;
       const authoritativeWs =
         remoteWs == null
           ? localWs
-          : hasPending
+          : shouldMergeAndPush
           ? mergeWorkspaces(localWs, remoteWs)
           : remoteWs;
 
       this.storage.writeWorkspace(authoritativeWs);
-      if (remoteWs == null || hasPending) {
+      if (shouldMergeAndPush) {
         await this.writeWorkspaceDoc(wsUrl, idToken, uid, authoritativeWs);
       }
 
@@ -223,17 +266,19 @@ export class FirebaseCloudSync {
       for (const date of allDates) {
         const localLog = this.storage.readDailyLog(date);
         const remoteLog = remoteByDate.get(date) ?? null;
-        const winner = hasPending
-          ? mergeDailyLogs(localLog, remoteLog)
-          : remoteLog ?? localLog;
+        const winner = mergeDailyLogs(localLog, remoteLog);
         if (!winner) continue;
-        this.storage.writeDailyLog(winner);
-        if (!remoteLog || (hasPending && winner.updatedAt !== remoteLog.updatedAt)) {
+        const safeWinner: DailyLog = {
+          ...winner,
+          updatedAt: winner.updatedAt || new Date().toISOString(),
+        };
+        this.storage.writeDailyLog(safeWinner);
+        if (!remoteLog || safeWinner.updatedAt !== remoteLog.updatedAt) {
           await this.writeDailyLogDoc(
             `${FIRESTORE_BASE}/users/${uid}/daily_logs/${date}`,
             idToken,
             uid,
-            winner
+            safeWinner
           );
         }
       }

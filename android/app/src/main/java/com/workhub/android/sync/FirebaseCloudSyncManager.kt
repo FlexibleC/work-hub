@@ -50,8 +50,9 @@ class FirebaseCloudSyncManager(
     private val client = OkHttpClient()
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
-        prettyPrint = true
+        prettyPrint = false
     }
 
     @Serializable
@@ -153,14 +154,16 @@ class FirebaseCloudSyncManager(
 
     suspend fun saveWorkspaceCloudFirst(ws: WorkspaceData): Pair<WorkspaceData, DriveSyncStatus> =
         withContext(Dispatchers.IO) {
-            repository.writeWorkspace(ws)
-            val existing = repository.readCloudSession() ?: return@withContext ws to getStatus()
+            val stamped = ws.copy(updatedAt = ws.updatedAt.ifBlank { SyncEngine.nowIsoInstant() })
+            repository.writeWorkspace(stamped)
+            repository.setPendingSync(true)
+            val existing = repository.readCloudSession() ?: return@withContext stamped to getStatus()
             try {
                 val session = getValidSession()
                 val wsUrl = "$FIRESTORE_BASE/users/${session.uid}/workspaces/main"
-                writeWorkspaceDoc(wsUrl, session.idToken, session.uid, ws)
+                writeWorkspaceDoc(wsUrl, session.idToken, session.uid, stamped)
                 repository.setPendingSync(false)
-                ws to DriveSyncStatus(
+                stamped to DriveSyncStatus(
                     connected = true,
                     accountEmail = session.email,
                     lastSyncedAt = SyncEngine.nowIsoInstant(),
@@ -168,7 +171,7 @@ class FirebaseCloudSyncManager(
                 )
             } catch (e: Exception) {
                 repository.setPendingSync(true)
-                ws to DriveSyncStatus(
+                stamped to DriveSyncStatus(
                     connected = true,
                     accountEmail = existing.email,
                     pendingSync = true,
@@ -179,7 +182,10 @@ class FirebaseCloudSyncManager(
 
     suspend fun saveDailyLogCloudFirst(log: DailyLog): Pair<DailyLog, DriveSyncStatus> =
         withContext(Dispatchers.IO) {
-            val saved = repository.writeDailyLog(log)
+            val saved = repository.writeDailyLog(
+                log.copy(updatedAt = log.updatedAt.ifBlank { SyncEngine.nowIsoInstant() })
+            )
+            repository.setPendingSync(true)
             val existing = repository.readCloudSession() ?: return@withContext saved to getStatus()
             try {
                 val session = getValidSession()
@@ -221,17 +227,20 @@ class FirebaseCloudSyncManager(
             val token = session.idToken
             val hasPending = repository.hasPendingSync()
 
-            // Cloud-First: Cloud Firestore is Single Source of Truth unless offline pending changes exist
             val wsUrl = "$FIRESTORE_BASE/users/$uid/workspaces/main"
             val localWs = repository.readWorkspace()
             val remoteWs = fetchWorkspaceDoc(wsUrl, token)
+            val localEpoch = runCatching { java.time.Instant.parse(localWs.updatedAt).toEpochMilli() }.getOrDefault(0L)
+            val remoteEpoch = runCatching { java.time.Instant.parse(remoteWs?.updatedAt.orEmpty()).toEpochMilli() }.getOrDefault(0L)
+            val shouldMergeAndPush = remoteWs == null || hasPending || localEpoch > remoteEpoch
+
             val authoritativeWs = when {
                 remoteWs == null -> localWs
-                hasPending -> SyncEngine.mergeWorkspaces(localWs, remoteWs)
+                shouldMergeAndPush -> SyncEngine.mergeWorkspaces(localWs, remoteWs)
                 else -> remoteWs
             }
             repository.writeWorkspace(authoritativeWs)
-            if (remoteWs == null || hasPending) {
+            if (shouldMergeAndPush) {
                 writeWorkspaceDoc(wsUrl, token, uid, authoritativeWs)
             }
 
@@ -242,14 +251,11 @@ class FirebaseCloudSyncManager(
             for (date in allDates) {
                 val localLog = repository.readDailyLog(date)
                 val remoteLog = remoteLogs[date]
-                val winner = if (hasPending) {
-                    SyncEngine.mergeDailyLogs(localLog, remoteLog)
-                } else {
-                    remoteLog ?: localLog
-                } ?: continue
-                repository.writeDailyLog(winner)
-                if (remoteLog == null || (hasPending && winner.updatedAt != remoteLog.updatedAt)) {
-                    writeDailyLogDoc("$FIRESTORE_BASE/users/$uid/daily_logs/$date", token, uid, winner)
+                val winner = SyncEngine.mergeDailyLogs(localLog, remoteLog) ?: continue
+                val safeWinner = winner.copy(updatedAt = winner.updatedAt.ifBlank { SyncEngine.nowIsoInstant() })
+                repository.writeDailyLog(safeWinner)
+                if (remoteLog == null || safeWinner.updatedAt != remoteLog.updatedAt) {
+                    writeDailyLogDoc("$FIRESTORE_BASE/users/$uid/daily_logs/$date", token, uid, safeWinner)
                 }
             }
 

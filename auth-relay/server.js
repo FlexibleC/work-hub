@@ -111,14 +111,14 @@ const HTML = `<!DOCTYPE html>
         const email = user.email || '';
 
         if (platform === 'windows' && port) {
-          statusEl.textContent = 'Đang gửi phiên đăng nhập về ứng dụng Windows...';
-          await fetch('http://127.0.0.1:' + encodeURIComponent(port) + '/done', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ uid, email, idToken, refreshToken }),
-          });
-          statusEl.innerHTML = '<span class="ok">Đăng nhập thành công (' + email + ')!</span><br/>Bạn có thể đóng tab này và quay lại ứng dụng WorkHub trên Windows.';
+          const qs = new URLSearchParams({ uid, email, idToken, refreshToken }).toString();
+          const cbUrl = 'http://127.0.0.1:' + encodeURIComponent(port) + '/callback?' + qs;
+          openAppBtn.href = cbUrl;
+          openAppBtn.textContent = 'Hoàn tất đăng nhập trên Windows WorkHub';
+          openAppBtn.style.display = 'inline-block';
           loginBtn.style.display = 'none';
+          statusEl.innerHTML = '<span class="ok">Đăng nhập thành công (' + email + ')!</span><br/>Đang chuyển phiên đăng nhập về ứng dụng WorkHub trên Windows...';
+          window.location.href = cbUrl;
         } else {
           const frag = new URLSearchParams({ uid, email, idToken, refreshToken }).toString();
           const deepLink = 'workhub://auth-callback#' + frag;

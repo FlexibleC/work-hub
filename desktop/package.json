@@ -1,6 +1,6 @@
 {
   "name": "workhub-desktop",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "WorkHub v5 — ClickUp Suite, AI Assistant, Google Calendar 2-Way Sync, Team Workload & Mind Map (Cloud-First)",
   "main": "dist/main/main.js",
   "scripts": {
