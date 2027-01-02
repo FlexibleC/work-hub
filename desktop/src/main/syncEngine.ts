@@ -1,4 +1,19 @@
-import { DailyLog, Project, RescheduleEntry, TaskItem, WorkspaceData } from '../shared/types';
+import {
+  AutomationRule,
+  CustomFieldDef,
+  DailyLog,
+  DocPage,
+  Goal,
+  Project,
+  RescheduleEntry,
+  Space,
+  Sprint,
+  TaskComment,
+  TaskItem,
+  TaskTemplate,
+  TimeEntry,
+  WorkspaceData,
+} from '../shared/types';
 
 export function todayIsoDate(): string {
   const now = new Date();
@@ -14,24 +29,48 @@ export function createDefaultWorkspace(): WorkspaceData {
   return {
     schemaVersion: 1,
     updatedAt: now,
+    spaces: [
+      {
+        id: 'space-work',
+        name: 'Công việc & Dự án',
+        icon: '🚀',
+        color: '#2563EB',
+        description: 'Không gian quản lý các dự án chuyên môn và khách hàng',
+        updatedAt: now,
+        deleted: false,
+      },
+      {
+        id: 'space-personal',
+        name: 'Cá nhân & Gia đình',
+        icon: '🏠',
+        color: '#10B981',
+        description: 'Mục tiêu cá nhân, sức khỏe, tài chính và học tập',
+        updatedAt: now,
+        deleted: false,
+      },
+    ],
     projects: [
       {
         id: 'personal',
+        spaceId: 'space-personal',
         name: 'Công việc cá nhân',
         description: 'Các đầu việc cá nhân, tài chính, sức khỏe và gia đình',
         color: '#10B981',
         category: 'personal',
         status: 'active',
+        lists: ['Chung', 'Tài chính', 'Sức khỏe'],
         updatedAt: now,
         deleted: false,
       },
       {
         id: 'proj-sample-1',
+        spaceId: 'space-work',
         name: 'Dự án mẫu #1',
         description: 'Ví dụ một dự án bạn đang tham gia — có thể đổi tên hoặc xóa',
         color: '#3B82F6',
         category: 'project',
         status: 'active',
+        lists: ['Backlog', 'Đang triển khai', 'Nghiệm thu'],
         updatedAt: now,
         deleted: false,
       },
@@ -40,13 +79,16 @@ export function createDefaultWorkspace(): WorkspaceData {
       {
         id: 'task-welcome-1',
         projectId: 'proj-sample-1',
-        title: 'Thiết lập kết nối Google Drive để đồng bộ Windows & Android',
-        notes: 'Vào mục Cài đặt -> Google Drive để đăng nhập tài khoản Google của bạn.',
+        listName: 'Đang triển khai',
+        title: 'Thiết lập kết nối Cloud-First để đồng bộ Windows & Android',
+        notes: 'Vào mục Cài đặt -> Google Cloud để đăng nhập tài khoản Google của bạn.',
         status: 'in_progress',
         priority: 'high',
         progress: 30,
+        startDate: today,
         scheduledDate: today,
         dueDate: today,
+        storyPoints: 3,
         rescheduleHistory: [],
         createdAt: now,
         updatedAt: now,
@@ -55,19 +97,83 @@ export function createDefaultWorkspace(): WorkspaceData {
       {
         id: 'task-welcome-2',
         projectId: 'personal',
+        listName: 'Chung',
         title: 'Cập nhật nhật ký cuối ngày & lên lịch cho ngày mai',
         notes: 'Nhấn vào mục Chốt ngày hoặc bấm vào thông báo nhắc cuối ngày.',
         status: 'todo',
         priority: 'medium',
         progress: 0,
+        startDate: today,
         scheduledDate: today,
         dueDate: null,
+        storyPoints: 1,
         rescheduleHistory: [],
         createdAt: now,
         updatedAt: now,
         deleted: false,
       },
     ],
+    customFields: [
+      {
+        id: 'cf-client',
+        name: 'Khách hàng / Đối tác',
+        type: 'text',
+        projectId: null,
+        updatedAt: now,
+        deleted: false,
+      },
+      {
+        id: 'cf-budget',
+        name: 'Ngân sách (VNĐ)',
+        type: 'currency',
+        projectId: null,
+        updatedAt: now,
+        deleted: false,
+      },
+    ],
+    goals: [],
+    docs: [],
+    sprints: [],
+    templates: [
+      {
+        id: 'tpl-meeting-followup',
+        name: 'Biên bản & Hành động sau họp',
+        defaultTitle: 'Tổng hợp biên bản họp & phân rã đầu việc',
+        defaultNotes: 'Ghi nhận quyết định chính, đầu mối phụ trách và hạn chót.',
+        defaultPriority: 'high',
+        defaultEstimatedMinutes: 30,
+        defaultStoryPoints: 2,
+        defaultTags: ['họp', 'follow-up'],
+        defaultSubtasks: ['Gửi tóm tắt biên bản', 'Cập nhật deadline các đầu việc', 'Nhắc lịch review'],
+        updatedAt: now,
+        deleted: false,
+      },
+    ],
+    automations: [
+      {
+        id: 'auto-blocked-urgent',
+        name: 'Khi việc bị vướng → nâng ưu tiên Khẩn cấp',
+        enabled: true,
+        trigger: 'status_changed',
+        triggerValue: 'blocked',
+        action: 'set_priority',
+        actionValue: 'urgent',
+        updatedAt: now,
+        deleted: false,
+      },
+      {
+        id: 'auto-subtasks-done',
+        name: 'Khi xong toàn bộ việc con → tự hoàn thành Task',
+        enabled: true,
+        trigger: 'all_subtasks_done',
+        triggerValue: 'true',
+        action: 'set_status',
+        actionValue: 'done',
+        updatedAt: now,
+        deleted: false,
+      },
+    ],
+    timeEntries: [],
     settings: {
       dailyReviewEnabled: true,
       dailyReviewTime: '17:30',
@@ -79,6 +185,40 @@ export function createDefaultWorkspace(): WorkspaceData {
 
 function isNewer(a: string, b: string): boolean {
   return Date.parse(a) > Date.parse(b);
+}
+
+function mergeLwwList<T extends { id: string; updatedAt: string }>(local?: T[], remote?: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const item of local ?? []) {
+    map.set(item.id, item);
+  }
+  for (const item of remote ?? []) {
+    const existing = map.get(item.id);
+    if (!existing || isNewer(item.updatedAt, existing.updatedAt)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeComments(a?: TaskComment[], b?: TaskComment[]): TaskComment[] {
+  const map = new Map<string, TaskComment>();
+  for (const item of [...(a ?? []), ...(b ?? [])]) {
+    if (!map.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values()).sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt));
+}
+
+function mergeTimeEntries(a?: TimeEntry[], b?: TimeEntry[]): TimeEntry[] {
+  const map = new Map<string, TimeEntry>();
+  for (const item of [...(a ?? []), ...(b ?? [])]) {
+    if (!map.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values()).sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt));
 }
 
 function mergeRescheduleHistory(a: RescheduleEntry[], b: RescheduleEntry[]): RescheduleEntry[] {
@@ -93,16 +233,15 @@ function mergeRescheduleHistory(a: RescheduleEntry[], b: RescheduleEntry[]): Res
 }
 
 export function mergeWorkspaces(local: WorkspaceData, remote: WorkspaceData): WorkspaceData {
-  const projectMap = new Map<string, Project>();
-  for (const p of local.projects) {
-    projectMap.set(p.id, p);
-  }
-  for (const p of remote.projects) {
-    const existing = projectMap.get(p.id);
-    if (!existing || isNewer(p.updatedAt, existing.updatedAt)) {
-      projectMap.set(p.id, p);
-    }
-  }
+  const spaces = mergeLwwList<Space>(local.spaces, remote.spaces);
+  const projects = mergeLwwList<Project>(local.projects, remote.projects);
+  const customFields = mergeLwwList<CustomFieldDef>(local.customFields, remote.customFields);
+  const goals = mergeLwwList<Goal>(local.goals, remote.goals);
+  const docs = mergeLwwList<DocPage>(local.docs, remote.docs);
+  const sprints = mergeLwwList<Sprint>(local.sprints, remote.sprints);
+  const templates = mergeLwwList<TaskTemplate>(local.templates, remote.templates);
+  const automations = mergeLwwList<AutomationRule>(local.automations, remote.automations);
+  const timeEntries = mergeTimeEntries(local.timeEntries, remote.timeEntries);
 
   const taskMap = new Map<string, TaskItem>();
   for (const t of local.tasks) {
@@ -116,6 +255,7 @@ export function mergeWorkspaces(local: WorkspaceData, remote: WorkspaceData): Wo
       const winner = isNewer(t.updatedAt, existing.updatedAt) ? t : existing;
       taskMap.set(t.id, {
         ...winner,
+        comments: mergeComments(existing.comments, t.comments),
         rescheduleHistory: mergeRescheduleHistory(
           existing.rescheduleHistory ?? [],
           t.rescheduleHistory ?? []
@@ -133,8 +273,16 @@ export function mergeWorkspaces(local: WorkspaceData, remote: WorkspaceData): Wo
   return {
     schemaVersion: 1,
     updatedAt,
-    projects: Array.from(projectMap.values()),
+    spaces,
+    projects,
     tasks: Array.from(taskMap.values()),
+    customFields,
+    goals,
+    docs,
+    sprints,
+    templates,
+    automations,
+    timeEntries,
     settings,
   };
 }

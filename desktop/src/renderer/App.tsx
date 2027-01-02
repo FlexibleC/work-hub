@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Bell,
+  BookMarked,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Edit3,
   FileText,
   FolderKanban,
+  GitBranch,
   Inbox,
   Moon,
   Play,
@@ -18,7 +20,9 @@ import {
   RefreshCw,
   Repeat,
   Settings,
+  Sparkles,
   Sun,
+  Target,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -31,6 +35,7 @@ import {
   ProjectStatus,
   RecurrenceType,
   SubtaskItem,
+  TaskComment,
   TaskItem,
   TaskPriority,
   TaskStatus,
@@ -46,9 +51,19 @@ import {
   WeeklyPlannerView,
   WeeklyReviewModal,
 } from './components/WorkHubV3Views';
+import {
+  applyAutomationRules,
+  CalendarMonthView,
+  ClickUpAutomationHub,
+  DocsWikiView,
+  GanttView,
+  GoalsOkrsView,
+  SprintsView,
+  TableView,
+} from './components/ClickUpViews';
 
-type TabKey = 'dashboard' | 'tasks' | 'projects' | 'review' | 'logs' | 'settings';
-type TaskViewMode = 'list' | 'kanban' | 'eisenhower' | 'weekly';
+type TabKey = 'dashboard' | 'tasks' | 'projects' | 'goals' | 'docs' | 'sprints' | 'hub' | 'review' | 'logs' | 'settings';
+type TaskViewMode = 'list' | 'kanban' | 'table' | 'gantt' | 'calendar' | 'eisenhower' | 'weekly';
 
 function getToday(): string {
   const d = new Date();
@@ -209,6 +224,14 @@ export function App() {
   const [taskNotes, setTaskNotes] = useState('');
   const [taskSubtasks, setTaskSubtasks] = useState<SubtaskItem[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [taskStartDate, setTaskStartDate] = useState<string>('');
+  const [taskStoryPoints, setTaskStoryPoints] = useState<number>(0);
+  const [taskSprintId, setTaskSprintId] = useState<string>('');
+  const [taskListName, setTaskListName] = useState<string>('');
+  const [taskBlockedBy, setTaskBlockedBy] = useState<string[]>([]);
+  const [taskCustomFields, setTaskCustomFields] = useState<Record<string, string>>({});
+  const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
+  const [newCommentText, setNewCommentText] = useState('');
 
   // Project editor fields
   const [projName, setProjName] = useState('');
@@ -216,6 +239,7 @@ export function App() {
   const [projColor, setProjColor] = useState('#2563EB');
   const [projCategory, setProjCategory] = useState<ProjectCategory>('project');
   const [projStatus, setProjStatus] = useState<ProjectStatus>('active');
+  const [projSpaceId, setProjSpaceId] = useState<string>('');
 
   // Daily logs
   const [logDates, setLogDates] = useState<string[]>([]);
@@ -406,9 +430,13 @@ export function App() {
     setTaskProjectId(task?.projectId ?? activeProjects[0]?.id ?? 'personal');
     setTaskPriority(task?.priority ?? 'medium');
     setTaskStatus(task?.status ?? 'todo');
+    setTaskStartDate(task?.startDate ?? today);
     setTaskScheduledDate(task?.scheduledDate ?? today);
     setTaskDueDate(task?.dueDate ?? '');
     setTaskEstimatedMin(task?.estimatedMinutes ?? 30);
+    setTaskStoryPoints(task?.storyPoints ?? 0);
+    setTaskSprintId(task?.sprintId ?? '');
+    setTaskListName(task?.listName ?? '');
     setTaskTimeBlock(task?.timeBlockStart ?? '');
     setTaskReminderAt(task?.reminderAt ?? '');
     setTaskRecurrence(task?.recurrence ?? 'none');
@@ -417,6 +445,10 @@ export function App() {
     setTaskLinksText((task?.links ?? []).join('\n'));
     setTaskNotes(task?.notes ?? '');
     setTaskSubtasks(task?.subtasks ?? []);
+    setTaskBlockedBy(task?.blockedBy ?? []);
+    setTaskCustomFields(task?.customFields ?? {});
+    setTaskComments(task?.comments ?? []);
+    setNewCommentText('');
     setNewSubtaskTitle('');
     setShowTaskModal(true);
   };
@@ -428,6 +460,7 @@ export function App() {
     setProjColor(proj?.color ?? '#2563EB');
     setProjCategory(proj?.category ?? 'project');
     setProjStatus(proj?.status ?? 'active');
+    setProjSpaceId(proj?.spaceId ?? '');
     setShowProjectModal(true);
   };
 
@@ -436,11 +469,32 @@ export function App() {
     const now = new Date().toISOString();
     const existing = workspace.tasks.find((t) => t.id === id);
     let spawnedNext: TaskItem | null = null;
+    let triggeredAutomations: string[] = [];
+
+    const updatedTasks = workspace.tasks.map((t) => {
+      if (t.id !== id) return t;
+      const merged: TaskItem = {
+        ...t,
+        ...patch,
+        progress:
+          patch.status === 'done'
+            ? 100
+            : patch.progress !== undefined
+            ? patch.progress
+            : t.progress,
+        updatedAt: now,
+      };
+      const autoRes = applyAutomationRules(t, merged, workspace.automations);
+      triggeredAutomations = autoRes.triggeredNames;
+      return autoRes.task;
+    });
+
+    const updatedTarget = updatedTasks.find((t) => t.id === id);
 
     // Auto-spawn next occurrence when a recurring task is marked done
     if (
       existing &&
-      patch.status === 'done' &&
+      updatedTarget?.status === 'done' &&
       existing.status !== 'done' &&
       existing.recurrence &&
       existing.recurrence !== 'none'
@@ -462,22 +516,6 @@ export function App() {
       };
     }
 
-    const updatedTasks = workspace.tasks.map((t) =>
-      t.id === id
-        ? {
-            ...t,
-            ...patch,
-            progress:
-              patch.status === 'done'
-                ? 100
-                : patch.progress !== undefined
-                ? patch.progress
-                : t.progress,
-            updatedAt: now,
-          }
-        : t
-    );
-
     await persistWorkspace({
       ...workspace,
       updatedAt: now,
@@ -486,6 +524,8 @@ export function App() {
 
     if (spawnedNext) {
       flash(`Đã hoàn thành & tự tạo kỳ lặp tiếp theo vào ngày ${spawnedNext.scheduledDate}!`);
+    } else if (triggeredAutomations.length > 0) {
+      flash(`⚡ Automation đã chạy: ${triggeredAutomations.join(', ')}`);
     }
   };
 
@@ -514,13 +554,17 @@ export function App() {
       await handleUpdateTask(editingTask.id, {
         title: taskTitle.trim(),
         projectId: taskProjectId || 'personal',
+        listName: taskListName.trim() || null,
+        sprintId: taskSprintId || null,
         priority: taskPriority,
         status: taskStatus,
         progress: computedProgress,
+        startDate: taskStartDate || null,
         scheduledDate: taskScheduledDate || null,
         dueDate: taskDueDate || null,
         isInbox: false,
         estimatedMinutes: Math.max(5, Number(taskEstimatedMin) || 30),
+        storyPoints: Math.max(0, Number(taskStoryPoints) || 0),
         timeBlockStart: taskTimeBlock || null,
         reminderAt: taskReminderAt || null,
         recurrence: taskRecurrence,
@@ -529,22 +573,29 @@ export function App() {
         links: parsedLinks,
         notes: taskNotes.trim(),
         subtasks: taskSubtasks,
+        blockedBy: taskBlockedBy,
+        customFields: taskCustomFields,
+        comments: taskComments,
       });
       flash('Đã cập nhật công việc.');
     } else {
-      const created: TaskItem = {
+      const rawCreated: TaskItem = {
         id: `task-${Date.now()}`,
         projectId: taskProjectId || 'personal',
+        listName: taskListName.trim() || null,
+        sprintId: taskSprintId || null,
         title: taskTitle.trim(),
         notes: taskNotes.trim(),
         status: taskStatus,
         priority: taskPriority,
         progress: computedProgress,
+        startDate: taskStartDate || today,
         scheduledDate: taskScheduledDate || today,
         dueDate: taskDueDate || null,
         isInbox: false,
         estimatedMinutes: Math.max(5, Number(taskEstimatedMin) || 30),
         actualMinutes: 0,
+        storyPoints: Math.max(0, Number(taskStoryPoints) || 0),
         timeBlockStart: taskTimeBlock || null,
         reminderAt: taskReminderAt || null,
         recurrence: taskRecurrence,
@@ -552,17 +603,25 @@ export function App() {
         tags: parsedTags,
         links: parsedLinks,
         subtasks: taskSubtasks,
+        blockedBy: taskBlockedBy,
+        customFields: taskCustomFields,
+        comments: taskComments,
         rescheduleHistory: [],
         createdAt: now,
         updatedAt: now,
         deleted: false,
       };
+      const autoRes = applyAutomationRules(null, rawCreated, workspace.automations);
       await persistWorkspace({
         ...workspace,
         updatedAt: now,
-        tasks: [created, ...workspace.tasks],
+        tasks: [autoRes.task, ...workspace.tasks],
       });
-      flash('Đã thêm công việc mới.');
+      flash(
+        autoRes.triggeredNames.length > 0
+          ? `Đã thêm công việc & chạy Automation: ${autoRes.triggeredNames.join(', ')}`
+          : 'Đã thêm công việc mới.'
+      );
     }
     setShowTaskModal(false);
     setEditingTask(null);
@@ -580,6 +639,7 @@ export function App() {
           p.id === editingProject.id
             ? {
                 ...p,
+                spaceId: projSpaceId || null,
                 name: projName.trim(),
                 description: projDesc.trim(),
                 color: projColor,
@@ -594,11 +654,13 @@ export function App() {
     } else {
       const proj: Project = {
         id: `proj-${Date.now()}`,
+        spaceId: projSpaceId || null,
         name: projName.trim(),
         description: projDesc.trim(),
         color: projColor,
         category: projCategory,
         status: projStatus,
+        lists: ['Backlog', 'Đang làm', 'Hoàn thành'],
         milestones: [],
         meetingNotes: [],
         updatedAt: now,
@@ -810,12 +872,23 @@ export function App() {
           {task.isInbox && <span className="tag" style={{ color: '#7c3aed' }}>📥 Inbox</span>}
           {proj && (
             <span className="tag" style={{ borderLeft: `3px solid ${proj.color}` }}>
-              {proj.name}
+              {proj.name}{task.listName ? ` / ${task.listName}` : ''}
             </span>
           )}
           <span className={`tag priority-${task.priority}`}>
             {PRIORITY_LABELS[task.priority]}
           </span>
+          {(task.storyPoints ?? 0) > 0 && (
+            <span className="tag">⚡ {task.storyPoints} pts</span>
+          )}
+          {(task.blockedBy ?? []).some((bid) => {
+            const bt = activeTasks.find((x) => x.id === bid);
+            return bt && bt.status !== 'done';
+          }) && (
+            <span className="tag" style={{ color: '#ef4444', borderColor: '#ef4444' }}>
+              🔒 Bị chặn
+            </span>
+          )}
           {task.recurrence && task.recurrence !== 'none' && (
             <span className="tag">
               <Repeat size={10} /> {RECURRENCE_LABELS[task.recurrence]}
@@ -912,8 +985,8 @@ export function App() {
         <div className="brand">
           <div className="brand-badge">W</div>
           <div>
-            <h1>WorkHub v3</h1>
-            <small>Windows + Android • Cloud</small>
+            <h1>WorkHub v4</h1>
+            <small>ClickUp Suite • Cloud-First</small>
           </div>
         </div>
 
@@ -921,11 +994,23 @@ export function App() {
           <BarChart3 size={17} /> Tổng quan & Thống kê
         </button>
         <button className={`nav-btn ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>
-          <CheckCircle2 size={17} /> Công việc & Quy hoạch
+          <CheckCircle2 size={17} /> Công việc & Đa góc nhìn
           {inboxCount > 0 && <span className="nav-badge">{inboxCount}</span>}
         </button>
         <button className={`nav-btn ${tab === 'projects' ? 'active' : ''}`} onClick={() => setTab('projects')}>
           <FolderKanban size={17} /> Dự án & Milestones
+        </button>
+        <button className={`nav-btn ${tab === 'goals' ? 'active' : ''}`} onClick={() => setTab('goals')}>
+          <Target size={17} /> Mục tiêu & OKRs
+        </button>
+        <button className={`nav-btn ${tab === 'docs' ? 'active' : ''}`} onClick={() => setTab('docs')}>
+          <BookMarked size={17} /> Tài liệu & Wiki
+        </button>
+        <button className={`nav-btn ${tab === 'sprints' ? 'active' : ''}`} onClick={() => setTab('sprints')}>
+          <GitBranch size={17} /> Sprints & Points
+        </button>
+        <button className={`nav-btn ${tab === 'hub' ? 'active' : ''}`} onClick={() => setTab('hub')}>
+          <Sparkles size={17} /> Tự động hóa & Hub
         </button>
         <button className={`nav-btn ${tab === 'review' ? 'active' : ''}`} onClick={() => setTab('review')}>
           <ClipboardCheck size={17} /> Chốt ngày
@@ -987,12 +1072,34 @@ export function App() {
             defaultMinutes={pomodoroMin}
             onCompleteSession={async (taskId, loggedMin) => {
               const target = activeTasks.find((t) => t.id === taskId);
-              if (target) {
-                await handleUpdateTask(taskId, {
-                  actualMinutes: (target.actualMinutes ?? 0) + loggedMin,
-                  status: target.status === 'todo' ? 'in_progress' : target.status,
+              if (target && workspace) {
+                const now = new Date().toISOString();
+                await persistWorkspace({
+                  ...workspace,
+                  updatedAt: now,
+                  timeEntries: [
+                    {
+                      id: `te-pomo-${Date.now()}`,
+                      taskId,
+                      date: today,
+                      minutes: loggedMin,
+                      note: 'Phiên tập trung Pomodoro',
+                      createdAt: now,
+                    },
+                    ...(workspace.timeEntries ?? []),
+                  ],
+                  tasks: workspace.tasks.map((t) =>
+                    t.id === taskId
+                      ? {
+                          ...t,
+                          actualMinutes: (t.actualMinutes ?? 0) + loggedMin,
+                          status: t.status === 'todo' ? 'in_progress' : t.status,
+                          updatedAt: now,
+                        }
+                      : t
+                  ),
                 });
-                flash(`Đã ghi nhận ${loggedMin} phút tập trung cho "${target.title}"!`);
+                flash(`Đã ghi nhận ${loggedMin} phút tập trung vào Timesheet cho "${target.title}"!`);
               }
               setFocusTask(null);
             }}
@@ -1149,13 +1256,16 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h2>Công việc & Quy hoạch đa góc nhìn</h2>
-                <p>Chuyển đổi linh hoạt giữa Danh sách, Bảng Kanban, Ma trận Eisenhower 4 ô và Lịch tuần.</p>
+                <h2>Công việc & Quy hoạch đa góc nhìn (ClickUp Views)</h2>
+                <p>Chuyển đổi linh hoạt giữa Danh sách, Bảng Kanban, Bảng tính Table, Biểu đồ Gantt, Lịch tháng, Ma trận 4 ô và Lịch tuần.</p>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {([
                   ['list', 'Danh sách'],
                   ['kanban', 'Kanban'],
+                  ['table', 'Bảng tính'],
+                  ['gantt', 'Gantt'],
+                  ['calendar', 'Lịch tháng'],
                   ['eisenhower', 'Ma trận 4 ô'],
                   ['weekly', 'Lịch tuần'],
                 ] as const).map(([mode, label]) => (
@@ -1241,6 +1351,36 @@ export function App() {
               />
             )}
 
+            {taskViewMode === 'table' && (
+              <TableView
+                tasks={filteredTasks}
+                allTasks={activeTasks}
+                projectMap={projectMap}
+                customFields={workspace.customFields ?? []}
+                onUpdateTask={handleUpdateTask}
+                onEditTask={openTaskEditor}
+              />
+            )}
+
+            {taskViewMode === 'gantt' && (
+              <GanttView
+                today={today}
+                tasks={filteredTasks}
+                allTasks={activeTasks}
+                projectMap={projectMap}
+                onEditTask={openTaskEditor}
+              />
+            )}
+
+            {taskViewMode === 'calendar' && (
+              <CalendarMonthView
+                today={today}
+                tasks={filteredTasks}
+                projectMap={projectMap}
+                onEditTask={openTaskEditor}
+              />
+            )}
+
             {taskViewMode === 'eisenhower' && (
               <EisenhowerMatrixView
                 tasks={filteredTasks}
@@ -1260,6 +1400,34 @@ export function App() {
               />
             )}
           </>
+        )}
+
+        {tab === 'goals' && (
+          <GoalsOkrsView workspace={workspace} onSaveWorkspace={persistWorkspace} onFlash={flash} />
+        )}
+
+        {tab === 'docs' && (
+          <DocsWikiView workspace={workspace} onSaveWorkspace={persistWorkspace} onFlash={flash} />
+        )}
+
+        {tab === 'sprints' && (
+          <SprintsView
+            today={today}
+            workspace={workspace}
+            projectMap={projectMap}
+            onSaveWorkspace={persistWorkspace}
+            onEditTask={openTaskEditor}
+            onFlash={flash}
+          />
+        )}
+
+        {tab === 'hub' && (
+          <ClickUpAutomationHub
+            today={today}
+            workspace={workspace}
+            onSaveWorkspace={persistWorkspace}
+            onFlash={flash}
+          />
         )}
 
         {tab === 'projects' && (
@@ -1608,12 +1776,33 @@ export function App() {
                   </select>
                 </div>
                 <div className="field">
+                  <label>Ngày bắt đầu (Gantt)</label>
+                  <input type="date" value={taskStartDate} onChange={(e) => setTaskStartDate(e.target.value)} />
+                </div>
+                <div className="field">
                   <label>Ngày làm</label>
                   <input type="date" value={taskScheduledDate} onChange={(e) => setTaskScheduledDate(e.target.value)} />
                 </div>
                 <div className="field">
                   <label>Hạn chót</label>
                   <input type="date" value={taskDueDate} onChange={(e) => setTaskDueDate(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>List / Nhóm việc trong dự án</label>
+                  <input value={taskListName} onChange={(e) => setTaskListName(e.target.value)} placeholder="VD: Backlog, Đang triển khai..." />
+                </div>
+                <div className="field">
+                  <label>Sprint Agile</label>
+                  <select value={taskSprintId} onChange={(e) => setTaskSprintId(e.target.value)}>
+                    <option value="">Không thuộc Sprint</option>
+                    {(workspace.sprints ?? []).filter((s) => !s.deleted).map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Story Points</label>
+                  <input type="number" min={0} step={1} value={taskStoryPoints} onChange={(e) => setTaskStoryPoints(Number(e.target.value) || 0)} />
                 </div>
                 <div className="field">
                   <label>Thời lượng dự kiến (phút)</label>
@@ -1637,6 +1826,73 @@ export function App() {
                   </select>
                 </div>
               </div>
+
+              {(workspace.customFields ?? []).filter((f) => !f.deleted).length > 0 && (
+                <div className="field">
+                  <label>Trường tùy chỉnh (Custom Fields)</label>
+                  <div className="form-grid">
+                    {(workspace.customFields ?? []).filter((f) => !f.deleted).map((cf) => (
+                      <div key={cf.id} className="field" style={{ marginBottom: 4 }}>
+                        <label>{cf.name}</label>
+                        {cf.type === 'dropdown' && cf.options ? (
+                          <select
+                            value={taskCustomFields[cf.id] ?? ''}
+                            onChange={(e) => setTaskCustomFields((prev) => ({ ...prev, [cf.id]: e.target.value }))}
+                          >
+                            <option value="">-- Chọn --</option>
+                            {cf.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                          </select>
+                        ) : cf.type === 'checkbox' ? (
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={taskCustomFields[cf.id] === 'true'}
+                              onChange={(e) => setTaskCustomFields((prev) => ({ ...prev, [cf.id]: e.target.checked ? 'true' : 'false' }))}
+                            />
+                            Có
+                          </label>
+                        ) : (
+                          <input
+                            type={cf.type === 'number' || cf.type === 'currency' ? 'number' : 'text'}
+                            value={taskCustomFields[cf.id] ?? ''}
+                            onChange={(e) => setTaskCustomFields((prev) => ({ ...prev, [cf.id]: e.target.value }))}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="field">
+                <label>Phụ thuộc — Đang bị chặn bởi công việc ({taskBlockedBy.length})</label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                  {taskBlockedBy.map((bid) => {
+                    const bt = activeTasks.find((x) => x.id === bid);
+                    return (
+                      <span key={bid} className="tag" style={{ color: '#ef4444' }}>
+                        🔒 {bt?.title ?? bid}
+                        <button type="button" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'inherit' }} onClick={() => setTaskBlockedBy((p) => p.filter((x) => x !== bid))}>×</button>
+                      </span>
+                    );
+                  })}
+                </div>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v && !taskBlockedBy.includes(v)) setTaskBlockedBy((p) => [...p, v]);
+                  }}
+                >
+                  <option value="">+ Thêm việc tiền đề đang chặn...</option>
+                  {activeTasks
+                    .filter((t) => t.id !== editingTask?.id && !taskBlockedBy.includes(t.id))
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>{t.title}</option>
+                    ))}
+                </select>
+              </div>
+
               <div className="field">
                 <label>Thẻ ngữ cảnh (cách nhau bằng dấu phẩy, ví dụ: #chờ-khách, #họp)</label>
                 <input value={taskTagsText} onChange={(e) => setTaskTagsText(e.target.value)} placeholder="#chờ-khách, #họp, #gấp" />
@@ -1663,6 +1919,34 @@ export function App() {
                   <button type="button" className="btn btn-sm" onClick={() => { if (!newSubtaskTitle.trim()) return; setTaskSubtasks((prev) => [...prev, { id: `sub-${Date.now()}`, title: newSubtaskTitle.trim(), done: false }]); setNewSubtaskTitle(''); }}>+ Thêm</button>
                 </div>
               </div>
+
+              <div className="field">
+                <label>Bình luận & Nhật ký hoạt động ({taskComments.length})</label>
+                {taskComments.map((c) => (
+                  <div key={c.id} style={{ fontSize: 12.5, padding: '6px 8px', borderRadius: 6, background: 'var(--row-bg)', marginBottom: 4 }}>
+                    <strong>{c.author}</strong> <span style={{ color: 'var(--muted)', fontSize: 11 }}>• {new Date(c.createdAt).toLocaleString('vi-VN')}</span>
+                    <div>{c.text}</div>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input value={newCommentText} onChange={(e) => setNewCommentText(e.target.value)} placeholder="Thêm bình luận / ghi nhận trao đổi..." style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      if (!newCommentText.trim()) return;
+                      setTaskComments((p) => [
+                        ...p,
+                        { id: `cmt-${Date.now()}`, text: newCommentText.trim(), author: 'Tôi', createdAt: new Date().toISOString() },
+                      ]);
+                      setNewCommentText('');
+                    }}
+                  >
+                    + Gửi
+                  </button>
+                </div>
+              </div>
+
               <div className="modal-actions">
                 <button type="button" className="btn" onClick={() => setShowTaskModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary">Lưu công việc</button>
@@ -1679,6 +1963,15 @@ export function App() {
             <form onSubmit={handleSaveProjectModal}>
               <div className="field"><label>Tên dự án</label><input required value={projName} onChange={(e) => setProjName(e.target.value)} /></div>
               <div className="form-grid">
+                <div className="field">
+                  <label>Không gian (Space)</label>
+                  <select value={projSpaceId} onChange={(e) => setProjSpaceId(e.target.value)}>
+                    <option value="">Không gắn Space</option>
+                    {(workspace.spaces ?? []).filter((s) => !s.deleted).map((s) => (
+                      <option key={s.id} value={s.id}>{s.icon} {s.name}</option>
+                    ))}
+                  </select>
+                </div>
                 <div className="field">
                   <label>Phân loại</label>
                   <select value={projCategory} onChange={(e) => setProjCategory(e.target.value as ProjectCategory)}>

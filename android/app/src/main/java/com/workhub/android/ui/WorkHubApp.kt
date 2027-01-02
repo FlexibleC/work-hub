@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -98,6 +99,7 @@ import com.workhub.android.model.Project
 import com.workhub.android.model.RescheduleEntry
 import com.workhub.android.model.SubtaskItem
 import com.workhub.android.model.TaskItem
+import com.workhub.android.model.TimeEntry
 import com.workhub.android.model.WorkspaceData
 import com.workhub.android.notifications.DailyReminderScheduler
 import com.workhub.android.sync.FirebaseCloudSyncManager
@@ -303,7 +305,12 @@ fun WorkHubApp(
     fun updateTask(id: String, transform: (TaskItem) -> TaskItem) {
         val now = SyncEngine.nowIsoInstant()
         val old = workspace.tasks.find { it.id == id }
-        val updated = old?.let { transform(it).copy(updatedAt = now) }
+        val rawUpdated = old?.let { transform(it).copy(updatedAt = now) }
+        val autoPair = if (rawUpdated != null) {
+            applyAutomationRulesAndroid(old, rawUpdated, workspace.automations)
+        } else null
+        val updated = autoPair?.first
+        val triggeredNames = autoPair?.second.orEmpty()
         var spawnedNext: TaskItem? = null
 
         if (old != null && updated != null && old.status != "done" && updated.status == "done" && old.recurrence != "none") {
@@ -328,6 +335,10 @@ fun WorkHubApp(
         if (spawnedNext != null) {
             scope.launch {
                 snackbarHostState.showSnackbar("Đã hoàn thành & tự tạo kỳ lặp tiếp theo ngày ${spawnedNext.scheduledDate}!")
+            }
+        } else if (triggeredNames.isNotEmpty()) {
+            scope.launch {
+                snackbarHostState.showSnackbar("⚡ Automation: ${triggeredNames.joinToString(", ")}")
             }
         }
     }
@@ -357,9 +368,10 @@ fun WorkHubApp(
                     title = {
                         Text(
                             text = when (activeTab) {
-                                "dashboard" -> "WorkHub v3 • Thống kê"
-                                "tasks" -> "Công việc & Quy hoạch"
+                                "dashboard" -> "WorkHub v4 • Thống kê"
+                                "tasks" -> "Công việc & Góc nhìn"
                                 "projects" -> "Dự án & Milestones"
+                                "clickup" -> "ClickUp Hub • OKRs & Docs"
                                 "journal" -> "Chốt ngày & Nhật ký"
                                 else -> "Thiết lập & Cloud"
                             },
@@ -369,6 +381,13 @@ fun WorkHubApp(
                         )
                     },
                     actions = {
+                        IconButton(onClick = { activeTab = if (activeTab == "clickup") "tasks" else "clickup" }) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = "ClickUp Hub (OKRs, Docs, Sprints, Tự động hóa)",
+                                tint = if (activeTab == "clickup") BrandPurple else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (activeTab == "dashboard") {
                             IconButton(onClick = { showWeeklyReport = true }) {
                                 Icon(Icons.Default.Description, contentDescription = "Báo cáo tuần")
@@ -467,14 +486,29 @@ fun WorkHubApp(
                         task = ft,
                         defaultMinutes = workspace.settings.pomodoroMinutes.coerceAtLeast(5),
                         onCompleteSession = { taskId, logged ->
-                            updateTask(taskId) {
-                                it.copy(
-                                    actualMinutes = it.actualMinutes + logged,
-                                    status = if (it.status == "todo") "in_progress" else it.status
+                            val now = SyncEngine.nowIsoInstant()
+                            val entry = TimeEntry(
+                                id = "te-pomo-${System.currentTimeMillis()}",
+                                taskId = taskId,
+                                date = today,
+                                minutes = logged,
+                                note = "Phiên tập trung Pomodoro",
+                                createdAt = now
+                            )
+                            saveWorkspace(
+                                workspace.copy(
+                                    timeEntries = listOf(entry) + workspace.timeEntries,
+                                    tasks = workspace.tasks.map {
+                                        if (it.id == taskId) it.copy(
+                                            actualMinutes = it.actualMinutes + logged,
+                                            status = if (it.status == "todo") "in_progress" else it.status,
+                                            updatedAt = now
+                                        ) else it
+                                    }
                                 )
-                            }
+                            )
                             focusTask = null
-                            scope.launch { snackbarHostState.showSnackbar("Đã ghi nhận ${logged}p tập trung!") }
+                            scope.launch { snackbarHostState.showSnackbar("Đã ghi nhận ${logged}p vào Timesheet!") }
                         },
                         onClose = { focusTask = null }
                     )
@@ -569,8 +603,17 @@ fun WorkHubApp(
                         )
                     }
 
+                    "clickup" -> {
+                        ClickUpSuiteScreen(
+                            today = today,
+                            workspace = workspace,
+                            onSaveWorkspace = { saveWorkspace(it) },
+                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        )
+                    }
+
                     "tasks" -> {
-                        // View mode switcher: List | Kanban | Eisenhower | Weekly
+                        // View mode switcher: List | Kanban | Table | Gantt | Calendar | Eisenhower | Weekly
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -578,6 +621,9 @@ fun WorkHubApp(
                             listOf(
                                 "list" to "Danh sách",
                                 "kanban" to "Kanban",
+                                "table" to "Bảng tính",
+                                "gantt" to "Gantt",
+                                "calendar" to "Lịch tháng",
                                 "eisenhower" to "Ma trận 4 ô",
                                 "weekly" to "Lịch tuần"
                             ).forEach { (mode, label) ->
@@ -614,6 +660,28 @@ fun WorkHubApp(
                                 onMoveStatus = { id, st -> updateTask(id) { it.copy(status = st, progress = if (st == "done") 100 else it.progress) } },
                                 onEditTask = { editingTask = it },
                                 onStartFocus = { focusTask = it }
+                            )
+
+                            "table" -> TableViewMobile(
+                                tasks = filteredTasks,
+                                allTasks = activeTasks,
+                                projectById = projectById,
+                                onEditTask = { editingTask = it }
+                            )
+
+                            "gantt" -> GanttTimelineMobile(
+                                today = today,
+                                tasks = filteredTasks,
+                                allTasks = activeTasks,
+                                projectById = projectById,
+                                onEditTask = { editingTask = it }
+                            )
+
+                            "calendar" -> CalendarMonthMobile(
+                                today = today,
+                                tasks = filteredTasks,
+                                projectById = projectById,
+                                onEditTask = { editingTask = it }
                             )
 
                             "eisenhower" -> EisenhowerMatrixMobile(
@@ -1153,9 +1221,11 @@ private fun EnhancedTaskCard(
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 8.dp)) {
                     if (task.isInbox) SmallBadge("Inbox", BrandPurple)
-                    SmallBadge(project?.name ?: "Cá nhân", projColor)
+                    SmallBadge((project?.name ?: "Cá nhân") + (if (!task.listName.isNullOrBlank()) " / ${task.listName}" else ""), projColor)
                     SmallBadge(priorityLabel(task.priority), priorityColor(task.priority))
                     SmallBadge(statusLabel(task.status), statusColor(task.status))
+                    if (task.storyPoints > 0) SmallBadge("⚡ ${task.storyPoints} pts", BrandPurple)
+                    if (task.blockedBy.isNotEmpty()) SmallBadge("🔒 Phụ thuộc (${task.blockedBy.size})", BrandRed)
                     if (task.recurrence != "none") SmallBadge(recurrenceLabel(task.recurrence), BrandBlue)
                     task.tags.forEach { tg -> SmallBadge(tg, BrandBlue) }
                     if (task.subtasks.isNotEmpty()) SmallBadge("Checklist ${task.subtasks.count { it.done }}/${task.subtasks.size}", BrandPurple)
@@ -1240,8 +1310,11 @@ private fun TaskEditorDialog(
     var status by remember { mutableStateOf(initialTask?.status ?: "todo") }
     var eisenhower by remember { mutableStateOf(initialTask?.eisenhower ?: "schedule") }
     var recurrence by remember { mutableStateOf(initialTask?.recurrence ?: "none") }
+    var startDate by remember { mutableStateOf(initialTask?.startDate ?: today) }
     var scheduledDate by remember { mutableStateOf(initialTask?.scheduledDate ?: today) }
     var dueDate by remember { mutableStateOf(initialTask?.dueDate.orEmpty()) }
+    var listName by remember { mutableStateOf(initialTask?.listName.orEmpty()) }
+    var storyPoints by remember { mutableStateOf((initialTask?.storyPoints ?: 0).toString()) }
     var estimatedMin by remember { mutableStateOf((initialTask?.estimatedMinutes ?: 30).toString()) }
     var timeBlockStart by remember { mutableStateOf(initialTask?.timeBlockStart.orEmpty()) }
     var reminderAt by remember { mutableStateOf(initialTask?.reminderAt.orEmpty()) }
@@ -1260,6 +1333,10 @@ private fun TaskEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     projects.forEach { p -> FilterChip(selected = projectId == p.id, onClick = { projectId = p.id }, label = { Text(p.name, maxLines = 1, softWrap = false) }) }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = listName, onValueChange = { listName = it }, label = { Text("List / Nhóm") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = storyPoints, onValueChange = { storyPoints = it.filter { c -> c.isDigit() } }, label = { Text("Story Pts") }, singleLine = true, modifier = Modifier.width(96.dp))
+                }
                 Text("Ưu tiên", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     listOf("urgent", "high", "medium", "low").forEach { pr -> FilterChip(selected = priority == pr, onClick = { priority = pr }, label = { Text(priorityLabel(pr), maxLines = 1, softWrap = false) }) }
@@ -1272,7 +1349,10 @@ private fun TaskEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     listOf("none", "daily", "weekly", "monthly").forEach { r -> FilterChip(selected = recurrence == r, onClick = { recurrence = r }, label = { Text(recurrenceLabel(r), maxLines = 1, softWrap = false) }) }
                 }
-                OutlinedTextField(value = scheduledDate, onValueChange = { scheduledDate = it }, label = { Text("Ngày làm (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = startDate, onValueChange = { startDate = it }, label = { Text("Bắt đầu") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = scheduledDate, onValueChange = { scheduledDate = it }, label = { Text("Ngày làm") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = estimatedMin, onValueChange = { estimatedMin = it }, label = { Text("Dự kiến (phút)") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = timeBlockStart, onValueChange = { timeBlockStart = it }, label = { Text("Giờ (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1316,6 +1396,7 @@ private fun TaskEditorDialog(
                         title = title.trim(),
                         notes = notes.trim(),
                         projectId = projectId,
+                        listName = listName.trim().ifBlank { null },
                         priority = priority,
                         status = status,
                         eisenhower = eisenhower,
@@ -1323,8 +1404,10 @@ private fun TaskEditorDialog(
                         isInbox = false,
                         progress = computedProgress,
                         estimatedMinutes = estimatedMin.toIntOrNull()?.coerceAtLeast(5) ?: 30,
+                        storyPoints = storyPoints.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                         timeBlockStart = timeBlockStart.trim().ifBlank { null },
                         reminderAt = reminderAt.trim().ifBlank { null },
+                        startDate = startDate.trim().ifBlank { null },
                         scheduledDate = scheduledDate.trim().ifBlank { null },
                         dueDate = dueDate.trim().ifBlank { null },
                         tags = parsedTags,
