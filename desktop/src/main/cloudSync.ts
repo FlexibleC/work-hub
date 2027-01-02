@@ -255,8 +255,7 @@ export class FirebaseCloudSync {
         await this.writeWorkspaceDoc(wsUrl, idToken, uid, authoritativeWs);
       }
 
-      const logsUrl = `${FIRESTORE_BASE}/users/${uid}/daily_logs?pageSize=200`;
-      const remoteLogs = await this.fetchDailyLogDocs(logsUrl, idToken);
+      const remoteLogs = await this.fetchDailyLogDocs(uid, idToken);
       const remoteByDate = new Map<string, DailyLog>(remoteLogs.map((l) => [l.date, l]));
       const allDates = new Set<string>([
         ...this.storage.listDailyLogDates(),
@@ -329,16 +328,32 @@ export class FirebaseCloudSync {
     if (!res.ok) throw new Error(`Lỗi lưu Firestore (${res.status}): ${await res.text()}`);
   }
 
-  private async fetchDailyLogDocs(url: string, token: string): Promise<DailyLog[]> {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  private async fetchDailyLogDocs(uid: string, token: string): Promise<DailyLog[]> {
+    const queryUrl = `${FIRESTORE_BASE}/users/${uid}:runQuery`;
+    const res = await fetch(queryUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'daily_logs' }],
+          limit: 200,
+        },
+      }),
+    });
     if (res.status === 404) return [];
-    if (!res.ok) throw new Error(`Lỗi đọc nhật ký Firestore (${res.status})`);
-    const json = (await res.json()) as {
-      documents?: Array<{ fields?: Record<string, { stringValue?: string }> }>;
-    };
-    return (json.documents ?? [])
-      .map((d) => {
-        const f = d.fields ?? {};
+    if (!res.ok) {
+      throw new Error(`Lỗi đọc nhật ký Firestore (${res.status}): ${await res.text()}`);
+    }
+    const rows = (await res.json()) as Array<{
+      document?: { fields?: Record<string, { stringValue?: string }> };
+    }>;
+    return (Array.isArray(rows) ? rows : [])
+      .map((row) => {
+        const f = row.document?.fields;
+        if (!f) return null;
         const date = f.date?.stringValue ?? '';
         if (!date) return null;
         return {

@@ -244,8 +244,7 @@ class FirebaseCloudSyncManager(
                 writeWorkspaceDoc(wsUrl, token, uid, authoritativeWs)
             }
 
-            val logsUrl = "$FIRESTORE_BASE/users/$uid/daily_logs?pageSize=200"
-            val remoteLogs = fetchDailyLogDocs(logsUrl, token).associateBy { it.date }
+            val remoteLogs = fetchDailyLogDocs(uid, token).associateBy { it.date }
             val allDates = (repository.listDailyLogDates() + remoteLogs.keys).toSet()
 
             for (date in allDates) {
@@ -315,16 +314,22 @@ class FirebaseCloudSyncManager(
         }
     }
 
-    private fun fetchDailyLogDocs(url: String, token: String): List<DailyLog> {
-        val req = Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+    private fun fetchDailyLogDocs(uid: String, token: String): List<DailyLog> {
+        val queryUrl = "$FIRESTORE_BASE/users/$uid:runQuery"
+        val queryBody = """{"structuredQuery":{"from":[{"collectionId":"daily_logs"}],"limit":200}}"""
+        val req = Request.Builder()
+            .url(queryUrl)
+            .header("Authorization", "Bearer $token")
+            .post(queryBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
         client.newCall(req).execute().use { res ->
             if (res.code == 404) return emptyList()
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Lỗi đọc nhật ký từ Firestore (${res.code})")
-            val root = json.parseToJsonElement(body).jsonObject
-            val docs = root["documents"]?.jsonArray ?: return emptyList()
-            return docs.mapNotNull { elem ->
-                val fields = elem.jsonObject["fields"]?.jsonObject ?: return@mapNotNull null
+            if (!res.isSuccessful) error("Lỗi đọc nhật ký từ Firestore (${res.code}): $body")
+            val rows = json.parseToJsonElement(body).jsonArray
+            return rows.mapNotNull { elem ->
+                val fields = elem.jsonObject["document"]?.jsonObject?.get("fields")?.jsonObject
+                    ?: return@mapNotNull null
                 fun str(key: String) = fields[key]?.jsonObject?.get("stringValue")?.jsonPrimitive?.content.orEmpty()
                 val date = str("date")
                 if (date.isBlank()) return@mapNotNull null
