@@ -216,6 +216,9 @@ object SyncEngine {
         val templates = mergeLww(local.templates, remote.templates, { it.id }, { it.updatedAt })
         val automations = mergeLww(local.automations, remote.automations, { it.id }, { it.updatedAt })
         val timeEntries = mergeTimeEntries(local.timeEntries, remote.timeEntries)
+        val calendarEvents = mergeLww(local.calendarEvents, remote.calendarEvents, { it.id }, { it.updatedAt })
+        val teamMembers = mergeLww(local.teamMembers, remote.teamMembers, { it.id }, { it.updatedAt })
+        val whiteboardNodes = mergeLww(local.whiteboardNodes, remote.whiteboardNodes, { it.id }, { it.updatedAt })
 
         val tasks = LinkedHashMap<String, TaskItem>()
         local.tasks.forEach { tasks[it.id] = it }
@@ -260,6 +263,9 @@ object SyncEngine {
             templates = templates,
             automations = automations,
             timeEntries = timeEntries,
+            calendarEvents = calendarEvents,
+            teamMembers = teamMembers,
+            whiteboardNodes = whiteboardNodes,
             settings = settings
         )
     }

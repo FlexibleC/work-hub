@@ -188,8 +188,50 @@ export interface TaskItem {
   blockedBy?: string[];           // IDs of prerequisite tasks
   customFields?: Record<string, string>;
   comments?: TaskComment[];
+  assigneeEmail?: string | null;
+  assigneeName?: string | null;
+  googleCalendarEventId?: string | null;
+  completedAt?: string | null;    // YYYY-MM-DD (for Sprint Burndown Chart)
   rescheduleHistory: RescheduleEntry[];
   createdAt: string;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  date: string;       // YYYY-MM-DD
+  startTime: string;  // HH:mm
+  endTime: string;    // HH:mm
+  description?: string;
+  source: 'google' | 'workhub';
+  externalId?: string | null;
+  linkedTaskId?: string | null;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export type TeamRole = 'owner' | 'editor' | 'viewer';
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: TeamRole;
+  color: string;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export interface WhiteboardNode {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  color: string;
+  parentId?: string | null;
+  linkedTaskId?: string | null;
   updatedAt: string;
   deleted: boolean;
 }
@@ -202,6 +244,9 @@ export interface WorkspaceSettings {
   pomodoroMinutes?: number;      // default 25
   autoSyncIntervalMinutes: number;
   theme?: 'light' | 'dark';
+  geminiApiKey?: string;
+  googleCalendarIcalUrl?: string;
+  googleCalendarAccessToken?: string;
   updatedAt: string;
 }
 
@@ -218,6 +263,9 @@ export interface WorkspaceData {
   templates?: TaskTemplate[];
   automations?: AutomationRule[];
   timeEntries?: TimeEntry[];
+  calendarEvents?: CalendarEventItem[];
+  teamMembers?: TeamMember[];
+  whiteboardNodes?: WhiteboardNode[];
   settings: WorkspaceSettings;
 }
 

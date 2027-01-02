@@ -1,7 +1,7 @@
 {
   "name": "workhub-desktop",
-  "version": "4.0.0",
-  "description": "WorkHub — Quản lý đa dự án, công việc cá nhân, ClickUp Views & nhật ký hàng ngày (Windows Desktop + Cloud-First)",
+  "version": "5.0.0",
+  "description": "WorkHub v5 — ClickUp Suite, AI Assistant, Google Calendar 2-Way Sync, Team Workload & Mind Map (Cloud-First)",
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",

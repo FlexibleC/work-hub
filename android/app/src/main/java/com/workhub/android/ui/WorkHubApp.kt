@@ -305,7 +305,13 @@ fun WorkHubApp(
     fun updateTask(id: String, transform: (TaskItem) -> TaskItem) {
         val now = SyncEngine.nowIsoInstant()
         val old = workspace.tasks.find { it.id == id }
-        val rawUpdated = old?.let { transform(it).copy(updatedAt = now) }
+        val rawUpdated = old?.let {
+            val next = transform(it)
+            next.copy(
+                completedAt = if (next.status == "done") next.completedAt ?: today else null,
+                updatedAt = now
+            )
+        }
         val autoPair = if (rawUpdated != null) {
             applyAutomationRulesAndroid(old, rawUpdated, workspace.automations)
         } else null
@@ -368,10 +374,10 @@ fun WorkHubApp(
                     title = {
                         Text(
                             text = when (activeTab) {
-                                "dashboard" -> "WorkHub v4 • Thống kê"
+                                "dashboard" -> "WorkHub v5 • Thống kê"
                                 "tasks" -> "Công việc & Góc nhìn"
                                 "projects" -> "Dự án & Milestones"
-                                "clickup" -> "ClickUp Hub • OKRs & Docs"
+                                "clickup" -> "ClickUp • AI • Team • Cal"
                                 "journal" -> "Chốt ngày & Nhật ký"
                                 else -> "Thiết lập & Cloud"
                             },

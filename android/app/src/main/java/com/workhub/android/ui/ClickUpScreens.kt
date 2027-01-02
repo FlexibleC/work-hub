@@ -492,10 +492,14 @@ fun ClickUpSuiteScreen(
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp)
         ) {
             listOf(
+                "ai" to "🤖 Trợ lý AI",
+                "gcal" to "📅 Google Cal",
+                "team" to "👥 Đội nhóm",
+                "mindmap" to "🌳 Mind Map",
                 "goals" to "🎯 OKRs",
                 "docs" to "📄 Docs",
                 "sprints" to "⚡ Sprints",
-                "auto" to "🤖 Tự động",
+                "auto" to "⚙️ Tự động",
                 "templates" to "📋 Mẫu",
                 "spaces" to "🗂 Spaces/Trường",
                 "timesheet" to "⏱ Chấm công"
@@ -509,6 +513,10 @@ fun ClickUpSuiteScreen(
         }
 
         when (section) {
+            "ai" -> AiAssistantMobileSection(today, workspace, onSaveWorkspace, onMessage)
+            "gcal" -> GoogleCalendarMobileSection(today, workspace, onSaveWorkspace, onMessage)
+            "team" -> TeamWorkloadMobileSection(workspace, onSaveWorkspace, onMessage)
+            "mindmap" -> MindMapWhiteboardMobileSection(today, workspace, onSaveWorkspace, onMessage)
             "goals" -> GoalsMobileSection(workspace, onSaveWorkspace, onMessage)
             "docs" -> DocsMobileSection(workspace, onSaveWorkspace, onMessage)
             "sprints" -> SprintsMobileSection(today, workspace, onSaveWorkspace, onMessage)
@@ -726,6 +734,7 @@ private fun SprintsMobileSection(
                     }
                     Text("${sp.startDate} → ${sp.endDate} • ${spTasks.size} công việc", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)))
+                    SprintBurndownChartMobile(sprint = sp, tasks = activeTasks)
                 }
             }
         }

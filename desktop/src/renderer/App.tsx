@@ -4,6 +4,8 @@ import {
   Bell,
   BookMarked,
   BookOpen,
+  Bot,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
@@ -13,6 +15,7 @@ import {
   FileText,
   FolderKanban,
   GitBranch,
+  GitFork,
   Inbox,
   Moon,
   Play,
@@ -25,6 +28,7 @@ import {
   Target,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import {
   DailyLog,
@@ -61,8 +65,28 @@ import {
   SprintsView,
   TableView,
 } from './components/ClickUpViews';
+import {
+  GoogleCalendarSyncView,
+  MindMapWhiteboardView,
+  TeamCollaborationView,
+  WorkHubAiAssistantView,
+} from './components/WorkHubV5Views';
 
-type TabKey = 'dashboard' | 'tasks' | 'projects' | 'goals' | 'docs' | 'sprints' | 'hub' | 'review' | 'logs' | 'settings';
+type TabKey =
+  | 'dashboard'
+  | 'tasks'
+  | 'projects'
+  | 'goals'
+  | 'docs'
+  | 'sprints'
+  | 'mindmap'
+  | 'gcal'
+  | 'ai'
+  | 'team'
+  | 'hub'
+  | 'review'
+  | 'logs'
+  | 'settings';
 type TaskViewMode = 'list' | 'kanban' | 'table' | 'gantt' | 'calendar' | 'eisenhower' | 'weekly';
 
 function getToday(): string {
@@ -232,6 +256,7 @@ export function App() {
   const [taskCustomFields, setTaskCustomFields] = useState<Record<string, string>>({});
   const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
   const [newCommentText, setNewCommentText] = useState('');
+  const [taskAssigneeEmail, setTaskAssigneeEmail] = useState('');
 
   // Project editor fields
   const [projName, setProjName] = useState('');
@@ -448,6 +473,7 @@ export function App() {
     setTaskBlockedBy(task?.blockedBy ?? []);
     setTaskCustomFields(task?.customFields ?? {});
     setTaskComments(task?.comments ?? []);
+    setTaskAssigneeEmail(task?.assigneeEmail ?? '');
     setNewCommentText('');
     setNewSubtaskTitle('');
     setShowTaskModal(true);
@@ -473,6 +499,7 @@ export function App() {
 
     const updatedTasks = workspace.tasks.map((t) => {
       if (t.id !== id) return t;
+      const nextStatus = patch.status ?? t.status;
       const merged: TaskItem = {
         ...t,
         ...patch,
@@ -482,6 +509,7 @@ export function App() {
             : patch.progress !== undefined
             ? patch.progress
             : t.progress,
+        completedAt: nextStatus === 'done' ? t.completedAt ?? today : null,
         updatedAt: now,
       };
       const autoRes = applyAutomationRules(t, merged, workspace.automations);
@@ -506,6 +534,7 @@ export function App() {
         status: 'todo',
         progress: 0,
         actualMinutes: 0,
+        completedAt: null,
         scheduledDate: nextDate,
         dueDate: existing.dueDate ? nextRecurrenceDate(existing.dueDate, existing.recurrence) : null,
         reminderAt: null,
@@ -550,6 +579,10 @@ export function App() {
         ? Math.round((taskSubtasks.filter((s) => s.done).length / taskSubtasks.length) * 100)
         : editingTask?.progress ?? 0;
 
+    const assignedMember = (workspace.teamMembers ?? []).find(
+      (m) => !m.deleted && m.email === taskAssigneeEmail
+    );
+
     if (editingTask) {
       await handleUpdateTask(editingTask.id, {
         title: taskTitle.trim(),
@@ -576,6 +609,8 @@ export function App() {
         blockedBy: taskBlockedBy,
         customFields: taskCustomFields,
         comments: taskComments,
+        assigneeEmail: assignedMember?.email ?? null,
+        assigneeName: assignedMember?.name ?? null,
       });
       flash('Đã cập nhật công việc.');
     } else {
@@ -606,6 +641,9 @@ export function App() {
         blockedBy: taskBlockedBy,
         customFields: taskCustomFields,
         comments: taskComments,
+        assigneeEmail: assignedMember?.email ?? null,
+        assigneeName: assignedMember?.name ?? null,
+        completedAt: taskStatus === 'done' ? today : null,
         rescheduleHistory: [],
         createdAt: now,
         updatedAt: now,
@@ -985,8 +1023,8 @@ export function App() {
         <div className="brand">
           <div className="brand-badge">W</div>
           <div>
-            <h1>WorkHub v4</h1>
-            <small>ClickUp Suite • Cloud-First</small>
+            <h1>WorkHub v5</h1>
+            <small>ClickUp + AI + Team • Cloud</small>
           </div>
         </div>
 
@@ -1007,7 +1045,19 @@ export function App() {
           <BookMarked size={17} /> Tài liệu & Wiki
         </button>
         <button className={`nav-btn ${tab === 'sprints' ? 'active' : ''}`} onClick={() => setTab('sprints')}>
-          <GitBranch size={17} /> Sprints & Points
+          <GitBranch size={17} /> Sprints & Burndown
+        </button>
+        <button className={`nav-btn ${tab === 'mindmap' ? 'active' : ''}`} onClick={() => setTab('mindmap')}>
+          <GitFork size={17} /> Mind Map & Bảng trắng
+        </button>
+        <button className={`nav-btn ${tab === 'gcal' ? 'active' : ''}`} onClick={() => setTab('gcal')}>
+          <Calendar size={17} /> Google Calendar 2 chiều
+        </button>
+        <button className={`nav-btn ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
+          <Bot size={17} /> Trợ lý AI (Gemini)
+        </button>
+        <button className={`nav-btn ${tab === 'team' ? 'active' : ''}`} onClick={() => setTab('team')}>
+          <Users size={17} /> Đội nhóm & Workload
         </button>
         <button className={`nav-btn ${tab === 'hub' ? 'active' : ''}`} onClick={() => setTab('hub')}>
           <Sparkles size={17} /> Tự động hóa & Hub
@@ -1430,6 +1480,42 @@ export function App() {
           />
         )}
 
+        {tab === 'mindmap' && (
+          <MindMapWhiteboardView
+            today={today}
+            workspace={workspace}
+            onSaveWorkspace={persistWorkspace}
+            onEditTask={openTaskEditor}
+            onFlash={flash}
+          />
+        )}
+
+        {tab === 'gcal' && (
+          <GoogleCalendarSyncView
+            today={today}
+            workspace={workspace}
+            onSaveWorkspace={persistWorkspace}
+            onFlash={flash}
+          />
+        )}
+
+        {tab === 'ai' && (
+          <WorkHubAiAssistantView
+            today={today}
+            workspace={workspace}
+            onSaveWorkspace={persistWorkspace}
+            onFlash={flash}
+          />
+        )}
+
+        {tab === 'team' && (
+          <TeamCollaborationView
+            workspace={workspace}
+            onSaveWorkspace={persistWorkspace}
+            onFlash={flash}
+          />
+        )}
+
         {tab === 'projects' && (
           <>
             <div className="page-header">
@@ -1803,6 +1889,15 @@ export function App() {
                 <div className="field">
                   <label>Story Points</label>
                   <input type="number" min={0} step={1} value={taskStoryPoints} onChange={(e) => setTaskStoryPoints(Number(e.target.value) || 0)} />
+                </div>
+                <div className="field">
+                  <label>Người phụ trách (Assignee)</label>
+                  <select value={taskAssigneeEmail} onChange={(e) => setTaskAssigneeEmail(e.target.value)}>
+                    <option value="">Chính tôi (Cá nhân)</option>
+                    {(workspace.teamMembers ?? []).filter((m) => !m.deleted).map((m) => (
+                      <option key={m.id} value={m.email}>{m.name} ({m.email})</option>
+                    ))}
+                  </select>
                 </div>
                 <div className="field">
                   <label>Thời lượng dự kiến (phút)</label>

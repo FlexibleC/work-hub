@@ -1,5 +1,6 @@
 import {
   AutomationRule,
+  CalendarEventItem,
   CustomFieldDef,
   DailyLog,
   DocPage,
@@ -11,7 +12,9 @@ import {
   TaskComment,
   TaskItem,
   TaskTemplate,
+  TeamMember,
   TimeEntry,
+  WhiteboardNode,
   WorkspaceData,
 } from '../shared/types';
 
@@ -242,6 +245,9 @@ export function mergeWorkspaces(local: WorkspaceData, remote: WorkspaceData): Wo
   const templates = mergeLwwList<TaskTemplate>(local.templates, remote.templates);
   const automations = mergeLwwList<AutomationRule>(local.automations, remote.automations);
   const timeEntries = mergeTimeEntries(local.timeEntries, remote.timeEntries);
+  const calendarEvents = mergeLwwList<CalendarEventItem>(local.calendarEvents, remote.calendarEvents);
+  const teamMembers = mergeLwwList<TeamMember>(local.teamMembers, remote.teamMembers);
+  const whiteboardNodes = mergeLwwList<WhiteboardNode>(local.whiteboardNodes, remote.whiteboardNodes);
 
   const taskMap = new Map<string, TaskItem>();
   for (const t of local.tasks) {
@@ -283,6 +289,9 @@ export function mergeWorkspaces(local: WorkspaceData, remote: WorkspaceData): Wo
     templates,
     automations,
     timeEntries,
+    calendarEvents,
+    teamMembers,
+    whiteboardNodes,
     settings,
   };
 }

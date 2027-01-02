@@ -40,6 +40,7 @@ import {
   WorkspaceData,
 } from '../../shared/types';
 import { formatMinutes } from './WorkHubV3Views';
+import { SprintBurndownChart } from './WorkHubV5Views';
 
 // ============================================================================
 // 1. CLICKUP AUTOMATION ENGINE
@@ -1008,6 +1009,7 @@ export function SprintsView({
               <div className="progress-bar" style={{ marginBottom: 10 }}>
                 <div className="progress-fill" style={{ width: `${pct}%`, background: '#2563eb' }} />
               </div>
+              <SprintBurndownChart sprint={sp} tasks={activeTasks} />
               {spTasks.length === 0 ? (
                 <div style={{ fontSize: 13, color: 'var(--muted)' }}>Chưa có công việc nào được gán vào Sprint này.</div>
               ) : (

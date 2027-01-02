@@ -195,8 +195,51 @@ data class TaskItem(
     val blockedBy: List<String> = emptyList(),
     val customFields: Map<String, String> = emptyMap(),
     val comments: List<TaskComment> = emptyList(),
+    val assigneeEmail: String? = null,
+    val assigneeName: String? = null,
+    val googleCalendarEventId: String? = null,
+    val completedAt: String? = null,
     val rescheduleHistory: List<RescheduleEntry> = emptyList(),
     val createdAt: String,
+    val updatedAt: String,
+    val deleted: Boolean = false
+)
+
+@Serializable
+data class CalendarEventItem(
+    val id: String,
+    val title: String,
+    val date: String,
+    val startTime: String = "09:00",
+    val endTime: String = "10:00",
+    val description: String = "",
+    val source: String = "google", // "google" | "workhub"
+    val externalId: String? = null,
+    val linkedTaskId: String? = null,
+    val updatedAt: String,
+    val deleted: Boolean = false
+)
+
+@Serializable
+data class TeamMember(
+    val id: String,
+    val name: String,
+    val email: String,
+    val role: String = "editor", // "owner" | "editor" | "viewer"
+    val color: String = "#2563EB",
+    val updatedAt: String,
+    val deleted: Boolean = false
+)
+
+@Serializable
+data class WhiteboardNode(
+    val id: String,
+    val label: String,
+    val x: Float = 120f,
+    val y: Float = 120f,
+    val color: String = "#7C3AED",
+    val parentId: String? = null,
+    val linkedTaskId: String? = null,
     val updatedAt: String,
     val deleted: Boolean = false
 )
@@ -210,6 +253,9 @@ data class WorkspaceSettings(
     val pomodoroMinutes: Int = 25,
     val autoSyncIntervalMinutes: Int = 5,
     val theme: String = "light", // "light" | "dark"
+    val geminiApiKey: String = "",
+    val googleCalendarIcalUrl: String = "",
+    val googleCalendarAccessToken: String = "",
     val updatedAt: String
 )
 
@@ -227,6 +273,9 @@ data class WorkspaceData(
     val templates: List<TaskTemplate> = emptyList(),
     val automations: List<AutomationRule> = emptyList(),
     val timeEntries: List<TimeEntry> = emptyList(),
+    val calendarEvents: List<CalendarEventItem> = emptyList(),
+    val teamMembers: List<TeamMember> = emptyList(),
+    val whiteboardNodes: List<WhiteboardNode> = emptyList(),
     val settings: WorkspaceSettings
 )
 

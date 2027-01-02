@@ -48,7 +48,7 @@ service cloud.firestore {
         && data.updatedAt.size() <= 64
         && data.payloadJson is string
         && data.payloadJson.size() > 0
-        && data.payloadJson.size() <= 500000;
+        && data.payloadJson.size() <= 750000;
     }
 
     function isValidDailyLogDoc(data, userId, dateId) {
@@ -73,6 +73,38 @@ service cloud.firestore {
         && data.planSection.size() <= 20000;
     }
 
+    function isSharedMember(data) {
+      return isAuthenticated()
+        && (
+          request.auth.uid == data.ownerUid
+          || (
+            request.auth.token.email != null
+            && request.auth.token.email_verified == true
+            && data.memberEmails is list
+            && request.auth.token.email in data.memberEmails
+          )
+        );
+    }
+
+    function isValidSharedProjectDoc(data) {
+      return data.keys().hasAll(['ownerUid', 'projectName', 'memberEmails', 'updatedAt', 'payloadJson'])
+        && data.keys().hasOnly(['ownerUid', 'projectName', 'memberEmails', 'updatedAt', 'payloadJson'])
+        && data.ownerUid is string
+        && data.ownerUid.size() > 0
+        && data.ownerUid.size() <= 128
+        && data.projectName is string
+        && data.projectName.size() > 0
+        && data.projectName.size() <= 200
+        && data.memberEmails is list
+        && data.memberEmails.size() <= 30
+        && data.updatedAt is string
+        && data.updatedAt.size() > 0
+        && data.updatedAt.size() <= 64
+        && data.payloadJson is string
+        && data.payloadJson.size() > 0
+        && data.payloadJson.size() <= 300000;
+    }
+
     match /users/{userId}/workspaces/{docId} {
       allow get, list, delete: if isOwner(userId);
       allow create: if isOwner(userId)
@@ -91,6 +123,23 @@ service cloud.firestore {
       allow update: if isOwner(userId)
         && isValidDailyLogDoc(request.resource.data, userId, dateId)
         && areImmutableFieldsUnchanged(['ownerUid', 'date']);
+    }
+
+    match /shared_projects/{shareId} {
+      allow get: if isSharedMember(resource.data);
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && shareId.matches("^[a-zA-Z0-9_-]{8,64}$")
+        && request.resource.data.ownerUid == request.auth.uid
+        && isValidSharedProjectDoc(request.resource.data);
+      allow update: if isSharedMember(resource.data)
+        && isValidSharedProjectDoc(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerUid'])
+        && (
+          request.auth.uid == resource.data.ownerUid
+          || areImmutableFieldsUnchanged(['memberEmails'])
+        );
+      allow delete: if isAuthenticated() && request.auth.uid == resource.data.ownerUid;
     }
   }
 }
